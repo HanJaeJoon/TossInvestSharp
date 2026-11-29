@@ -4,51 +4,97 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-An unofficial .NET client for the Toss Securities Open API, ported from the TypeScript client
-inside the author's private `toss-autotrader` repo. Status (2026-11-29): scaffold only, no code ported yet.
-The GitHub repo is private until the open decisions below are settled.
+An unofficial .NET client for the Toss Securities Open API: REST endpoints and DTOs generated from the official
+OpenAPI spec, on top of a transport layer (token, pacing, retry, errors) hand-ported from the TypeScript client
+inside the author's private `toss-autotrader` repo, plus a hand-written realtime WebSocket client.
+Status (2026-11-29): everything implemented and tested against fakes (REST, transport, helpers, realtime);
+nothing published and nothing verified against the live API. The GitHub repo is private until the open
+decision below is settled.
 
-## Port source
+## Decisions (settled 2026-11-29)
 
-Local checkout: `C:\Users\jj272\Desktop\Source\toss-autotrader` (private; read it, never copy secrets or `.env` values).
+- **Generation**: DTOs and endpoint calls come from `tools/generate.cs` (`dotnet run tools/generate.cs`), an
+  in-repo generator. Off-the-shelf generators were rejected: NSwag 14.8 on this spec returned `Response1..41`
+  envelope types, dropped the `orderAmount` variant of `OrderCreateRequest` and made the account header a
+  parameter of every call; Kiota, OpenAPI Generator and Refitter need runtime packages.
+- **The official documents are never committed.** `spec/` is git-ignored; the generator downloads the spec and
+  only generated code is committed. Generated code carries names, types and paths, not the spec's prose
+  (no descriptions, summaries or examples copied from it).
+- **Hand-ported**: token management, request pacing, retry and the error hierarchy.
+- **Realtime**: the WebSocket client is written from the official AsyncAPI document (the source has none) and
+  reuses the generated REST DTOs for payloads.
+- **Enums** are string-backed structs that keep unknown values (the spec requires tolerating unknown values).
+- **Pacing** is per Rate Limits Group (defaults from the docs table, updated from `X-RateLimit-Limit`),
+  not the source's single 250 ms interval.
+- **Order creation is never retried on 5xx or network errors** (only on 429), as in the source. The server may
+  have accepted the order, and there is no sandbox to verify the `clientOrderId` idempotency window.
+- **Helpers**: only the ones that encode Toss API knowledge are ported (closed-order paging, find a closed
+  order, `OrderStatus.IsOpen`/`IsClosed`, 200-symbol chunking, `IsBusinessDayAsync`). Autotrader policy is not
+  (heuristic buy matching, fee rule, price filters, USD/KRW sanity range, domain types).
+- **README is in Korean.** Code, comments, exception messages and commit messages are in English.
 
-| File (under `apps/api/src/`) | Lines | Contents |
-|---|---|---|
-| `client/auth.ts` | 132 | `TokenManager`: OAuth client-credentials token, refresh 60 s before expiry, concurrent callers share one refresh, 10 s cooldown after a failed issue, `TokenIssueError` keeps the HTTP status |
-| `client/http.ts` | 250 | `TossHttpClient`: auth header, 250 ms request pacing (slowed after a 429), timeout, 429/5xx retry, `{ result }` envelope unwrapping, `TossApiError`, `TossNotSentError` (request never left), and one shared client per credential set because issuing a new token invalidates the previous one |
-| `client/trading.ts` | 358 | `TossTradingClient`: holdings, buying power, sellable quantity, place/cancel/get order, open orders, closed order lookups, `parseTossTime` |
-| `client/market.ts` | 228 | `TossMarketClient`: quotes, candles, price limits, business day, KR after-market window, NXT status, USD/KRW |
-| `util/retry.ts` | 41 | `withRetry` |
+## Open decision (ask the user)
 
-Tests to port alongside: `apps/api/tests/tossClient.test.ts`, `apps/api/src/client/parseTossTime.test.ts`.
+- Check the Open API terms on unofficial SDKs before making the repo public or publishing to NuGet.
 
-Endpoints the source uses: `/oauth2/token`, `/api/v1/accounts`, `/buying-power`, `/holdings`, `/sellable-quantity`,
-`/orders`, `/orders/{id}`, `/orders/{id}/cancel`, `/prices`, `/candles`, `/price-limits`, `/stocks`,
-`/exchange-rate`, `/market-calendar/KR`, `/market-calendar/US`. Base URL `https://openapi.tossinvest.com`.
+## Sources
 
-API spec: <https://openapi.tossinvest.com/openapi-docs/latest/openapi.json> (1.2.28 when last checked on 2026-11-16),
-docs: <https://developers.tossinvest.com/docs>. Re-read the spec before porting; the source may lag behind it.
-
+Port source: `C:\Users\jj272\Desktop\Source\toss-autotrader` (private; read it, never copy secrets or `.env` values).
+Under `apps/api/src/`: `client/auth.ts` (`TokenManager`), `client/http.ts` (`TossHttpClient`, errors),
+`util/retry.ts`, `util/pacer.ts`, `client/trading.ts` and `client/market.ts` (helpers, `parseTossTime`).
+Tests: `apps/api/tests/tossClient.test.ts`, `apps/api/src/client/parseTossTime.test.ts`.
 Out of scope: `client/upbit.ts`, the brokers (`broker/`), strategies, the market calendar module.
 
-## Open decisions (ask the user)
+Official documents (base `https://openapi.tossinvest.com/openapi-docs/`, index at
+<https://developers.tossinvest.com/llms.txt>):
 
-- Hand-port the DTOs or generate them from the OpenAPI spec and hand-port only the token/retry/error layer.
-- Whether to cover the realtime WebSocket API (the TypeScript source does not).
-- README language (the audience is mostly Korean).
-- Check the Open API terms on unofficial SDKs before making the repo public or publishing to NuGet.
+| Document | URL suffix | Version when last read |
+|---|---|---|
+| OpenAPI (REST) | `latest/openapi.json` | 1.2.31 |
+| AsyncAPI (WebSocket) | `latest/asyncapi.json` | 1.2.3 |
+| Overview: rate limits, error codes, WebSocket guide | `overview.md` | |
+| FAQ | `faq.md` | |
+
+REST base URL `https://openapi.tossinvest.com`, WebSocket `wss://openapi-ws.tossinvest.com/ws/v1`.
+A client has exactly one valid access token: issuing a new one revokes the previous one, so REST and
+WebSocket must share one `TokenManager`.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `tools/generate.cs` | Generator (file-based app). Reads `spec/openapi.json`, downloading it when missing |
+| `src/TossInvestSharp/Generated/` | Generated code (`*.g.cs`). Never edit by hand: change the generator and regenerate |
+| `src/TossInvestSharp/Internal/` | Hand-ported transport: `TokenManager`, `RequestPacer`, retry, `TossTransport`, JSON converters |
+| `src/TossInvestSharp/Helpers/` | Hand-written partial members next to the generated ones |
+| `src/TossInvestSharp/Realtime/` | WebSocket client |
+| `tests/TossInvestSharp.Tests/` | `Http/`, `Generated/`, `Helpers/`, `Realtime/`, shared fakes in `Fakes/` |
 
 ## Rules
 
-- The Open API has no sandbox. Tests never call the live API: fake the `HttpMessageHandler`.
-- Never commit client ids, secrets, account numbers or captured live responses that contain them.
+- The Open API has no sandbox. Tests never call the live API: fake the `HttpMessageHandler` and the `WebSocket`.
+- Never commit client ids, secrets, account numbers, captured live responses or the official documents.
 - Multi-targeted package: `netstandard2.0;netstandard2.1;net8.0;net10.0`.
-  Keep new code compatible with netstandard2.0 (no `Math.Clamp`, `Index`/`Range`, etc.).
+  Keep new code compatible with netstandard2.0 (no `Math.Clamp`, `Index`/`Range`, etc.) and keep the public API
+  identical across target frameworks (package validation is on).
+- Runtime dependencies: `System.Text.Json` on the netstandard targets only, nothing on net8.0/net10.0.
+  Do not add packages for a few lines of code.
 - NuGet publishing runs only on `v*` tag push and verifies the tag matches `<Version>` in the csproj.
 - Never run `dotnet pack` on its own: `GeneratePackageOnBuild=true` makes it skip the build and
   package a stale `bin` (or fail with NU5026 when `bin` is clean). Use `dotnet build -c Release`,
   then `dotnet test -c Release --no-build`.
 - Keep `CHANGELOG.md` (Keep a Changelog format) up to date with user-visible changes.
+
+## Machine notes
+
+- Tests target `net8.0;net10.0` plus `net48` on Windows. This machine has only the .NET 6 and 10 runtimes, so a
+  plain `dotnet test` aborts on net8.0; run that target as `DOTNET_ROLL_FORWARD=Major dotnet test -c Release --no-build -f net8.0`.
+- The generator is a .NET 10 file-based app: `dotnet run tools/generate.cs -- [--out <dir>] [--spec <file>] [--fetch]`.
+  It fails loudly on spec shapes it does not handle; extend it rather than hand-editing `*.g.cs`.
+  `ConditionalOrderStatus.Canceled` is hand-written in `Realtime/RealtimeEvents.cs` (realtime-only value); if a
+  regenerated `Enums.g.cs` gains `CANCELED` for that struct, delete the hand-written member.
+- README code samples are not built by the solution. After a public API change, compile them in a scratch console
+  project outside the repo that references `src/TossInvestSharp/TossInvestSharp.csproj`.
 
 ## Commit messages
 
