@@ -15,7 +15,11 @@ namespace TossInvestSharp.Realtime
     /// <summary>A trade (fill) of a subscribed symbol. Market data is lossy: the server may skip frames when the reader lags.</summary>
     public sealed class TradeEvent : RealtimeEvent
     {
-        internal TradeEvent(MarketCountry market, string symbol, Trade trade)
+        /// <summary>Creates the event, for example to test a handler without a server.</summary>
+        /// <param name="market">The market of the subscription.</param>
+        /// <param name="symbol">The symbol.</param>
+        /// <param name="trade">The trade.</param>
+        public TradeEvent(MarketCountry market, string symbol, Trade trade)
         {
             Market = market;
             Symbol = symbol;
@@ -35,7 +39,11 @@ namespace TossInvestSharp.Realtime
     /// <summary>The orderbook of a subscribed symbol. Market data is lossy: the server may skip frames when the reader lags.</summary>
     public sealed class OrderbookEvent : RealtimeEvent
     {
-        internal OrderbookEvent(MarketCountry market, string symbol, OrderbookResponse orderbook)
+        /// <summary>Creates the event, for example to test a handler without a server.</summary>
+        /// <param name="market">The market of the subscription.</param>
+        /// <param name="symbol">The symbol.</param>
+        /// <param name="orderbook">The orderbook.</param>
+        public OrderbookEvent(MarketCountry market, string symbol, OrderbookResponse orderbook)
         {
             Market = market;
             Symbol = symbol;
@@ -55,7 +63,11 @@ namespace TossInvestSharp.Realtime
     /// <summary>A change of an order of the account. Never dropped within a connection; see <see cref="ConnectionEvent"/>.</summary>
     public sealed class OrderEvent : RealtimeEvent
     {
-        internal OrderEvent(OrderEventType @event, long accountSeq, Order order)
+        /// <summary>Creates the event, for example to test a handler without a server.</summary>
+        /// <param name="event">What happened to the order.</param>
+        /// <param name="accountSeq">The account of the order.</param>
+        /// <param name="order">The order after the change.</param>
+        public OrderEvent(OrderEventType @event, long accountSeq, Order order)
         {
             Event = @event;
             AccountSeq = accountSeq;
@@ -75,7 +87,11 @@ namespace TossInvestSharp.Realtime
     /// <summary>A change of a conditional order of the account. Never dropped within a connection; see <see cref="ConnectionEvent"/>.</summary>
     public sealed class ConditionalOrderEvent : RealtimeEvent
     {
-        internal ConditionalOrderEvent(ConditionalOrderEventType @event, long accountSeq, ConditionalOrderDetailResponse conditionalOrder)
+        /// <summary>Creates the event, for example to test a handler without a server.</summary>
+        /// <param name="event">What happened to the conditional order.</param>
+        /// <param name="accountSeq">The account of the conditional order.</param>
+        /// <param name="conditionalOrder">The conditional order after the change.</param>
+        public ConditionalOrderEvent(ConditionalOrderEventType @event, long accountSeq, ConditionalOrderDetailResponse conditionalOrder)
         {
             Event = @event;
             AccountSeq = accountSeq;
@@ -106,6 +122,13 @@ namespace TossInvestSharp.Realtime
 
         /// <summary>A new connection is up and the subscription set was declared again.</summary>
         Reconnected,
+
+        /// <summary>
+        /// A connection attempt failed (handshake, retryable token failure or declaring the subscription set); the client
+        /// retries with backoff. Sent before the first connection and while reconnecting. Not sent for the one immediate
+        /// retry with a re-issued token after a handshake was refused with the old one.
+        /// </summary>
+        ConnectFailed,
     }
 
     /// <summary>
@@ -116,7 +139,10 @@ namespace TossInvestSharp.Realtime
     /// </summary>
     public sealed class ConnectionEvent : RealtimeEvent
     {
-        internal ConnectionEvent(RealtimeConnectionState state, Exception? error)
+        /// <summary>Creates the event, for example to test a handler without a server.</summary>
+        /// <param name="state">The new state.</param>
+        /// <param name="error">Why the connection was lost or the attempt failed, or null.</param>
+        public ConnectionEvent(RealtimeConnectionState state, Exception? error)
         {
             State = state;
             Error = error;
@@ -127,7 +153,10 @@ namespace TossInvestSharp.Realtime
 
         /// <summary>
         /// Why the connection was lost: a <see cref="TossRealtimeException"/> for <c>server-shutdown</c> and
-        /// <c>auth-revoked</c>, a socket error, or null when the server closed the connection without a reason.
+        /// <c>auth-revoked</c>, a <see cref="TimeoutException"/> when nothing answered a <c>PING</c>, a socket error, or null
+        /// when the server closed the connection without a reason. For <see cref="RealtimeConnectionState.ConnectFailed"/>,
+        /// the <see cref="TossRealtimeException"/> (<c>connect-failed</c> and so on) that pending
+        /// <see cref="TossRealtimeClient.SetSubscriptionsAsync"/> calls get.
         /// </summary>
         public Exception? Error { get; }
     }
@@ -135,7 +164,9 @@ namespace TossInvestSharp.Realtime
     /// <summary>A frame this version does not know (a new frame type or topic) or cannot read, kept as received.</summary>
     public sealed class UnknownEvent : RealtimeEvent
     {
-        internal UnknownEvent(string json)
+        /// <summary>Creates the event, for example to test a handler without a server.</summary>
+        /// <param name="json">The frame text.</param>
+        public UnknownEvent(string json)
         {
             Json = json;
         }

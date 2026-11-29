@@ -19,7 +19,15 @@ namespace TossInvestSharp
     /// <summary>The API answered with an error status.</summary>
     public sealed class TossApiException : TossInvestException
     {
-        internal TossApiException(
+        /// <summary>Creates the exception, for example to test error handling without a server.</summary>
+        /// <param name="statusCode">The HTTP status of the response.</param>
+        /// <param name="code">The error code of the error envelope, for example <c>invalid-token</c>.</param>
+        /// <param name="requestId">The request id of the error envelope, or of the <c>X-Request-Id</c> header.</param>
+        /// <param name="apiMessage">The message of the error envelope.</param>
+        /// <param name="data">The hint object of the error envelope, when present.</param>
+        /// <param name="retryAfter">The <c>Retry-After</c> header, when present.</param>
+        /// <param name="body">The raw response body.</param>
+        public TossApiException(
             HttpStatusCode statusCode, string? code, string? requestId, string? apiMessage, JsonElement? data,
             TimeSpan? retryAfter, string body)
             : base(FormatMessage(statusCode, code, requestId, apiMessage))
@@ -82,7 +90,13 @@ namespace TossInvestSharp
     /// <summary>Access token issuance failed (after the token retries), so the request was not sent.</summary>
     public sealed class TossTokenException : TossNotSentException
     {
-        internal TossTokenException(int statusCode, string? error, string? errorDescription, string body, Exception? innerException = null)
+        /// <summary>Creates the exception, for example to test error handling without a server.</summary>
+        /// <param name="statusCode">The HTTP status of the token response, or null when no HTTP response was received.</param>
+        /// <param name="error">The OAuth2 <c>error</c> field.</param>
+        /// <param name="errorDescription">The OAuth2 <c>error_description</c> field.</param>
+        /// <param name="body">The raw response body (empty when there was no response).</param>
+        /// <param name="innerException">The exception that caused the failure, for example a network error.</param>
+        public TossTokenException(HttpStatusCode? statusCode, string? error, string? errorDescription, string body, Exception? innerException = null)
             : base(FormatMessage(statusCode, error, errorDescription, innerException), IsRetryableStatus(statusCode), innerException)
         {
             StatusCode = statusCode;
@@ -91,8 +105,21 @@ namespace TossInvestSharp
             Body = body;
         }
 
-        /// <summary>The HTTP status of the token response, or 0 when no HTTP response was received.</summary>
-        public int StatusCode { get; }
+        /// <summary>A failure rethrown during the failure cooldown: same details, the cached failure as the inner exception.</summary>
+        internal TossTokenException(TossTokenException cached, TimeSpan remaining)
+            : base(
+                $"{cached.Message} (token issuance is paused for {Math.Ceiling(remaining.TotalSeconds):0} s after this failure; this call sent no request)",
+                cached.IsRetryable,
+                cached)
+        {
+            StatusCode = cached.StatusCode;
+            Error = cached.Error;
+            ErrorDescription = cached.ErrorDescription;
+            Body = cached.Body;
+        }
+
+        /// <summary>The HTTP status of the token response, or null when no HTTP response was received.</summary>
+        public HttpStatusCode? StatusCode { get; }
 
         /// <summary>The OAuth2 <c>error</c> field, for example <c>access_denied</c>.</summary>
         public string? Error { get; }
@@ -103,13 +130,16 @@ namespace TossInvestSharp
         /// <summary>The raw response body (empty when there was no response).</summary>
         public string Body { get; }
 
-        internal static bool IsRetryableStatus(int status) => status == 0 || status == 429 || status >= 500;
+        /// <summary>The <c>Retry-After</c> of a 429, honored by the token retry loop.</summary>
+        internal TimeSpan? RetryAfter { get; init; }
 
-        private static string FormatMessage(int status, string? error, string? description, Exception? inner)
+        internal static bool IsRetryableStatus(HttpStatusCode? status) => status is null || (int)status == 429 || (int)status >= 500;
+
+        private static string FormatMessage(HttpStatusCode? status, string? error, string? description, Exception? inner)
         {
-            if (status == 0)
+            if (status is null)
                 return "Token issuance failed: no HTTP response" + (inner is null ? "." : $" ({inner.GetType().Name}: {inner.Message}).");
-            var text = $"Token issuance failed with status {status}";
+            var text = $"Token issuance failed with status {(int)status}";
             if (error is not null)
                 text += ": " + error;
             if (!string.IsNullOrEmpty(description))

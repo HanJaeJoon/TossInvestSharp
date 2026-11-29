@@ -20,10 +20,10 @@ namespace TossInvestSharp.Tests.Realtime
                 Trades(MarketCountry.Us, "AAPL"));
 
             var socket = h.Connector.Sockets.Single();
-            Assert.Equal(
-                "[{\"id\":\"1\"},{\"type\":\"trade:us\",\"codes\":[\"AAPL\",\"TSLA\"]},{\"type\":\"orderbook:kr\",\"codes\":[\"005930\"]},"
-                + "{\"type\":\"personal:order\",\"codes\":[\"3\"]},{\"type\":\"personal:conditional-order\",\"codes\":[\"3\"]}]",
-                socket.Declarations.Single());
+            const string Topics = ",{\"type\":\"trade:us\",\"codes\":[\"AAPL\",\"TSLA\"]},{\"type\":\"orderbook:kr\",\"codes\":[\"005930\"]},"
+                + "{\"type\":\"personal:order\",\"codes\":[\"3\"]},{\"type\":\"personal:conditional-order\",\"codes\":[\"3\"]}]";
+            // The connection loop declares the requested set first, then the waiting call declares it again.
+            Assert.Equal(new[] { "[{\"id\":\"1\"}" + Topics, "[{\"id\":\"2\"}" + Topics }, socket.Declarations);
             Assert.Equal(new[] { "tok" }, h.Connector.Tokens);
             Assert.Equal(
                 new[] { "trade:us:AAPL", "trade:us:TSLA", "orderbook:kr:005930", "personal:order:3", "personal:conditional-order:3" },
@@ -44,7 +44,7 @@ namespace TossInvestSharp.Tests.Realtime
 
             await h.SubscribeAsync(Orders());
 
-            Assert.Equal("[{\"id\":\"1\"},{\"type\":\"personal:order\",\"codes\":[\"7\"]}]", h.Connector.Sockets.Single().Declarations.Single());
+            Assert.Equal("[{\"id\":\"2\"},{\"type\":\"personal:order\",\"codes\":[\"7\"]}]", h.Connector.Sockets.Single().Declarations.Last());
             Assert.Single(h.Http.TokenRequests); // REST and WebSocket share one token
         }
 
@@ -52,11 +52,12 @@ namespace TossInvestSharp.Tests.Realtime
         public async Task The_ack_echoing_the_declaration_id_becomes_the_result()
         {
             await using var h = new RealtimeHarness();
+            await h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL"));
             h.Connector.Respond = null;
 
             var task = h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL", "NOPE"));
-            var socket = await h.Connector.WaitForSocketAsync(0);
-            var id = FakeConnector.IdOf(await socket.WaitForSentAsync(s => s.StartsWith("["), "the declaration"));
+            var socket = h.Connector.Sockets[0];
+            var id = FakeConnector.IdOf(await socket.WaitForSentAsync(s => s.StartsWith("[") && s.Contains("NOPE"), "the declaration"));
             socket.Push("{\"type\":\"subscriptions\",\"id\":\"someone-else\",\"subscribed\":[],\"rejected\":[]}");
             await socket.WaitForIdleAsync();
             Assert.False(task.IsCompleted);
@@ -85,7 +86,7 @@ namespace TossInvestSharp.Tests.Realtime
             await h.Time.FireAsync(Second);
             await h.NextConnectionAsync(RealtimeConnectionState.Reconnected);
 
-            Assert.Equal("[{\"id\":\"2\"},{\"type\":\"trade:us\",\"codes\":[\"AAPL\"]}]", h.Connector.Sockets[1].Declarations.Single());
+            Assert.Equal("[{\"id\":\"3\"},{\"type\":\"trade:us\",\"codes\":[\"AAPL\"]}]", h.Connector.Sockets[1].Declarations.Single());
         }
 
         [Fact]
@@ -106,17 +107,19 @@ namespace TossInvestSharp.Tests.Realtime
             await h.NextConnectionAsync(RealtimeConnectionState.Disconnected);
             await h.Time.FireAsync(Second);
             await h.NextConnectionAsync(RealtimeConnectionState.Reconnected);
-            Assert.Equal("[{\"id\":\"3\"},{\"type\":\"trade:us\",\"codes\":[\"AAPL\"]}]", h.Connector.Sockets[1].Declarations.Single());
+            Assert.Equal("[{\"id\":\"4\"},{\"type\":\"trade:us\",\"codes\":[\"AAPL\"]}]", h.Connector.Sockets[1].Declarations.Single());
         }
 
         [Fact]
         public async Task No_ack_within_the_ack_timeout_is_a_timeout()
         {
             await using var h = new RealtimeHarness();
+            await h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL"));
+            await h.Time.FireAsync(TimeSpan.FromSeconds(10)); // the answer wait of the first PING
             h.Connector.Respond = null;
 
-            var task = h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL"));
-            await (await h.Connector.WaitForSocketAsync(0)).WaitForSentAsync(s => s.StartsWith("["), "the declaration");
+            var task = h.SubscribeAsync(Trades(MarketCountry.Us, "TSLA"));
+            await h.Connector.Sockets[0].WaitForSentAsync(s => s.Contains("TSLA"), "the declaration");
             await h.Time.FireAsync(TimeSpan.FromSeconds(10));
 
             await Assert.ThrowsAsync<TimeoutException>(() => task);
@@ -127,27 +130,28 @@ namespace TossInvestSharp.Tests.Realtime
         {
             await using var h = new RealtimeHarness();
             await h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL"));
+            h.Time.AutoFire = TimeSpan.Zero;
 
             var second = h.SubscribeAsync(Trades(MarketCountry.Us, "TSLA"));
             await h.Time.FireAsync(TimeSpan.FromMilliseconds(250));
             await second;
 
-            Assert.Equal(2, h.Connector.Sockets[0].Declarations.Count);
+            Assert.Equal(3, h.Connector.Sockets[0].Declarations.Count);
         }
 
         [Fact]
-        public async Task Ping_is_sent_on_the_interval_and_pong_is_ignored()
+        public async Task Ping_is_sent_at_once_then_on_the_interval_and_pong_is_ignored()
         {
             await using var h = new RealtimeHarness();
             await h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL"));
             var socket = h.Connector.Sockets[0];
-            Assert.DoesNotContain("PING", socket.Sent);
 
-            await h.Time.FireAsync(TimeSpan.FromSeconds(60));
             await socket.WaitForSentAsync(s => s == "PING", "the first PING");
             socket.Push("{\"type\":\"pong\"}");
             await h.Time.FireAsync(TimeSpan.FromSeconds(60));
             await Wait.UntilAsync(() => socket.Sent.Count(s => s == "PING") == 2, "the second PING");
+            await h.Time.FireAsync(TimeSpan.FromSeconds(60));
+            await Wait.UntilAsync(() => socket.Sent.Count(s => s == "PING") == 3, "the third PING");
 
             socket.Push(TradeFrame);
             await h.NextConnectionAsync(RealtimeConnectionState.Connected);
@@ -282,7 +286,7 @@ namespace TossInvestSharp.Tests.Realtime
 
             Assert.Equal(new[] { "connect 0", "dispose 0", "connect 1" }, h.Connector.Events);
             Assert.Equal(
-                "[{\"id\":\"2\"},{\"type\":\"trade:us\",\"codes\":[\"AAPL\"]},{\"type\":\"personal:order\",\"codes\":[\"3\"]}]",
+                "[{\"id\":\"3\"},{\"type\":\"trade:us\",\"codes\":[\"AAPL\"]},{\"type\":\"personal:order\",\"codes\":[\"3\"]}]",
                 h.Connector.Sockets[1].Declarations.Single());
             h.Connector.Sockets[1].Push(TradeFrame);
             await h.NextAsync<TradeEvent>();
@@ -365,7 +369,9 @@ namespace TossInvestSharp.Tests.Realtime
             Assert.Equal("connect-failed", ex.Code);
             Assert.Equal(new[] { "tok1", "tok2" }, h.Connector.Tokens);
 
+            await h.NextConnectionAsync(RealtimeConnectionState.ConnectFailed);
             await h.Time.FireAsync(Second);
+            await h.NextConnectionAsync(RealtimeConnectionState.ConnectFailed);
             await h.Time.FireAsync(TimeSpan.FromSeconds(2));
             await h.NextConnectionAsync(RealtimeConnectionState.Connected);
 
@@ -435,7 +441,7 @@ namespace TossInvestSharp.Tests.Realtime
             var ex = await Assert.ThrowsAsync<TossRealtimeException>(() => h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL")));
 
             Assert.Equal("token-failed", ex.Code);
-            Assert.Equal(401, Assert.IsType<TossTokenException>(ex.InnerException).StatusCode);
+            Assert.Equal(401, (int?)Assert.IsType<TossTokenException>(ex.InnerException).StatusCode);
             Assert.Equal("token-failed", (await Assert.ThrowsAsync<TossRealtimeException>(() => h.NextAsync())).Code);
             Assert.Equal("token-failed", (await Assert.ThrowsAsync<TossRealtimeException>(() => h.SubscribeAsync(Orders()))).Code);
             Assert.Single(h.Http.TokenRequests);
@@ -454,8 +460,9 @@ namespace TossInvestSharp.Tests.Realtime
 
             var ex = await Assert.ThrowsAsync<TossRealtimeException>(() => h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL")));
             Assert.Equal("connect-failed", ex.Code);
-            Assert.Equal(503, Assert.IsType<TossTokenException>(ex.InnerException).StatusCode);
+            Assert.Equal(503, (int?)Assert.IsType<TossTokenException>(ex.InnerException).StatusCode);
 
+            Assert.Same(ex, (await h.NextConnectionAsync(RealtimeConnectionState.ConnectFailed)).Error);
             h.Time.Advance(TimeSpan.FromSeconds(10)); // past the token manager's failure cooldown
             await h.Time.FireAsync(Second);
             await h.NextConnectionAsync(RealtimeConnectionState.Connected);
@@ -467,11 +474,12 @@ namespace TossInvestSharp.Tests.Realtime
         public async Task A_declaration_pending_when_the_socket_closes_fails_with_connection_closed()
         {
             await using var h = new RealtimeHarness();
+            await h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL"));
             h.Connector.Respond = null;
 
-            var task = h.SubscribeAsync(Trades(MarketCountry.Us, "AAPL"));
-            var socket = await h.Connector.WaitForSocketAsync(0);
-            await socket.WaitForSentAsync(s => s.StartsWith("["), "the declaration");
+            var task = h.SubscribeAsync(Trades(MarketCountry.Us, "TSLA"));
+            var socket = h.Connector.Sockets[0];
+            await socket.WaitForSentAsync(s => s.Contains("TSLA"), "the declaration");
             socket.ServerClose();
 
             Assert.Equal("connection-closed", (await Assert.ThrowsAsync<TossRealtimeException>(() => task)).Code);

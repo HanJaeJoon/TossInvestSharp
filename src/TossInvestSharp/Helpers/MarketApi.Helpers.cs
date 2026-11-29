@@ -84,6 +84,8 @@ namespace TossInvestSharp
             if (symbols is null)
                 throw new ArgumentNullException(nameof(symbols));
             var all = symbols.ToList();
+            if (all.Any(string.IsNullOrWhiteSpace))
+                throw new ArgumentException("The symbols cannot contain a null, empty or whitespace element.", nameof(symbols));
             var results = new List<T>();
             for (var i = 0; i < all.Count; i += MaxSymbolsPerRequest)
             {

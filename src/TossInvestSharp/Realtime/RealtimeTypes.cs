@@ -9,14 +9,16 @@ namespace TossInvestSharp.Realtime
         public Uri Address { get; set; } = new Uri("wss://openapi-ws.tossinvest.com/ws/v1");
 
         /// <summary>
-        /// How often the keepalive <c>PING</c> is sent. Default 60 seconds; the server closes a connection that sends nothing
-        /// for 180 seconds.
+        /// How often the keepalive <c>PING</c> is sent, starting with one as soon as each connection is up. Default 60 seconds;
+        /// the server closes a connection that sends nothing for 180 seconds. Once the server has answered a <c>PING</c> with a pong at least once, a connection that receives
+        /// nothing at all within <see cref="AckTimeout"/> of a <c>PING</c> is treated as lost: it ends with a
+        /// <see cref="TimeoutException"/> and the client reconnects.
         /// </summary>
         public TimeSpan PingInterval { get; set; } = TimeSpan.FromSeconds(60);
 
         /// <summary>
-        /// How long to wait for the server's answer to a subscription declaration, and for the WebSocket handshake.
-        /// Default 10 seconds.
+        /// How long to wait for the server's answer to a subscription declaration, for the WebSocket handshake, and for any
+        /// frame after a <c>PING</c> (see <see cref="PingInterval"/>). Default 10 seconds.
         /// </summary>
         public TimeSpan AckTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
@@ -94,7 +96,10 @@ namespace TossInvestSharp.Realtime
     /// <summary>The server's answer to a subscription declaration.</summary>
     public sealed class SubscriptionResult
     {
-        internal SubscriptionResult(IReadOnlyList<string> subscribed, IReadOnlyList<SubscriptionRejection> rejected)
+        /// <summary>Creates a result, for example to test a handler without a server.</summary>
+        /// <param name="subscribed">The topics now subscribed.</param>
+        /// <param name="rejected">The targets the server refused.</param>
+        public SubscriptionResult(IReadOnlyList<string> subscribed, IReadOnlyList<SubscriptionRejection> rejected)
         {
             Subscribed = subscribed;
             Rejected = rejected;
@@ -113,7 +118,11 @@ namespace TossInvestSharp.Realtime
     /// <summary>A subscription target the server refused.</summary>
     public sealed class SubscriptionRejection
     {
-        internal SubscriptionRejection(string target, string code, string message)
+        /// <summary>Creates a rejection, for example to test a handler without a server.</summary>
+        /// <param name="target">The refused topic, for example <c>trade:us:NOPE</c>.</param>
+        /// <param name="code">The reason code.</param>
+        /// <param name="message">The server's message.</param>
+        public SubscriptionRejection(string target, string code, string message)
         {
             Target = target;
             Code = code;
@@ -135,13 +144,20 @@ namespace TossInvestSharp.Realtime
     /// <c>rate-limit-exceeded</c>, <c>server-shutdown</c>, <c>auth-revoked</c>) or one of the client's own:
     /// <c>forbidden</c> (the handshake was refused with 403, so the client stopped), <c>token-failed</c> (token issuance
     /// failed for good, for example wrong credentials, so the client stopped; the inner exception is the
-    /// <see cref="TossTokenException"/>), <c>connect-failed</c> (a connection
+    /// <see cref="TossTokenException"/>), <c>client-disposed</c> (the <see cref="TossInvestClient"/> the realtime client
+    /// was created from was disposed, so the client stopped), <c>account-failed</c> (the account for the personal
+    /// subscriptions cannot be chosen, for example several accounts and none configured, so the client stopped),
+    /// <c>connect-failed</c> (a connection
     /// attempt failed; the client keeps retrying), <c>connection-closed</c> (the connection closed before the server answered)
     /// or <c>internal-error</c> (an unexpected failure stopped the client).
     /// </summary>
     public sealed class TossRealtimeException : TossInvestException
     {
-        internal TossRealtimeException(string code, string message, Exception? innerException = null)
+        /// <summary>Creates a realtime error, for example to test a handler without a server.</summary>
+        /// <param name="code">The error code, for example <c>auth-revoked</c>.</param>
+        /// <param name="message">The detail, appended to the exception message when not empty.</param>
+        /// <param name="innerException">The underlying failure, if any.</param>
+        public TossRealtimeException(string code, string message, Exception? innerException = null)
             : base(message.Length == 0 ? $"Realtime error {code}." : $"Realtime error {code}: {message}", innerException)
         {
             Code = code;

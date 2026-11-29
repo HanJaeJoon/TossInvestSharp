@@ -40,12 +40,24 @@ namespace TossInvestSharp
 
         internal TossTransport Transport { get; }
 
-        /// <summary>Disposes the <see cref="HttpClient"/> the client created. A caller-supplied one is left alone.</summary>
-        public void Dispose() => ownedHttpClient?.Dispose();
+        /// <summary>
+        /// Marks the client disposed and disposes the <see cref="HttpClient"/> the client created; a caller-supplied one is
+        /// left alone. Calls made afterwards, and calls still in flight or waiting, throw <see cref="ObjectDisposedException"/>.
+        /// </summary>
+        public void Dispose()
+        {
+            Transport.Dispose();
+            ownedHttpClient?.Dispose();
+        }
 
-        private static HttpClient CreateHttpClient() =>
+        internal static HttpClient CreateHttpClient() =>
             // Timeouts are per attempt in the transport.
+#if NET8_0_OR_GREATER
+            // A client that lives for weeks must still pick up DNS changes.
+            new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(15) }) { Timeout = Timeout.InfiniteTimeSpan };
+#else
             new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+#endif
 
         private static void Validate(TossInvestOptions options)
         {
@@ -55,6 +67,10 @@ namespace TossInvestSharp
                 throw new ArgumentException("TossInvestOptions.ClientId is required.", nameof(options));
             if (string.IsNullOrWhiteSpace(options.ClientSecret))
                 throw new ArgumentException("TossInvestOptions.ClientSecret is required.", nameof(options));
+            if (!string.IsNullOrEmpty(options.AccountNo) && !options.AccountNo!.Any(c => c >= '0' && c <= '9'))
+                throw new ArgumentException("TossInvestOptions.AccountNo must contain the digits of the account number.", nameof(options));
+            if (options.AccountSeq <= 0)
+                throw new ArgumentOutOfRangeException(nameof(options), "TossInvestOptions.AccountSeq must be positive.");
             if (options.BaseAddress is null || !options.BaseAddress.IsAbsoluteUri)
                 throw new ArgumentException("TossInvestOptions.BaseAddress must be an absolute URI.", nameof(options));
             if (options.RequestTimeout <= TimeSpan.Zero && options.RequestTimeout != Timeout.InfiniteTimeSpan)

@@ -13,6 +13,7 @@ using TossInvestSharp.Models;
 
 namespace TossInvestSharp
 {
+    /// <summary>Conditional orders: create, modify, cancel and query them.</summary>
     public sealed partial class ConditionalOrdersApi
     {
         private readonly Internal.TossTransport _transport;
@@ -36,6 +37,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/conditional-orders</summary>
         public Task<PaginatedConditionalOrderResponse> GetConditionalOrdersAsync(OrderStatusFilter status, string? symbol = null, string? cursor = null, int? limit = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.NotDefault(status.Value, nameof(status));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "status", status.Value);
             GeneratedQuery.Add(query, "symbol", symbol);
@@ -47,18 +50,23 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/conditional-orders/{conditionalOrderId}</summary>
         public Task<ConditionalOrderDetailResponse> GetConditionalOrderAsync(string conditionalOrderId, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(conditionalOrderId, nameof(conditionalOrderId));
+
             return _transport.SendAsync<ConditionalOrderDetailResponse>(HttpMethod.Get, "/api/v1/conditional-orders/" + Uri.EscapeDataString(conditionalOrderId), "CONDITIONAL_ORDER_HISTORY", null, null, account: true, nonIdempotent: false, cancellationToken);
         }
 
         /// <summary>DELETE /api/v1/conditional-orders/{conditionalOrderId}</summary>
         public Task CancelConditionalOrderAsync(string conditionalOrderId, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(conditionalOrderId, nameof(conditionalOrderId));
+
             return _transport.SendAsync(HttpMethod.Delete, "/api/v1/conditional-orders/" + Uri.EscapeDataString(conditionalOrderId), "CONDITIONAL_ORDER", null, null, account: true, nonIdempotent: false, cancellationToken);
         }
 
         /// <summary>POST /api/v1/conditional-orders/{conditionalOrderId}/modify</summary>
         public Task<ConditionalOrderResponse> ModifyConditionalOrderAsync(string conditionalOrderId, ConditionalOrderModifyRequest request, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(conditionalOrderId, nameof(conditionalOrderId));
             if (request == null)
             {
                 throw new ArgumentNullException(nameof(request));

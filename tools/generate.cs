@@ -176,6 +176,7 @@ static class Generator
             ["Models.g.cs"] = EmitModels(models),
             ["Enums.g.cs"] = EmitEnums(),
             ["GeneratedQuery.g.cs"] = EmitQuerySupport(),
+            ["GeneratedArguments.g.cs"] = EmitArgumentSupport(),
             ["TossInvestClient.g.cs"] = EmitClient(),
         };
         foreach ((string _, string className) in Groups)
@@ -1013,6 +1014,68 @@ static class Generator
         return w.ToString();
     }
 
+    static string EmitArgumentSupport()
+    {
+        Writer w = Header("System", "System.Collections.Generic");
+        w.Open("namespace TossInvestSharp");
+        w.Open("internal static class GeneratedArguments");
+        w.Open("internal static void Required(string value, string name)");
+        w.Open("if (value == null)");
+        w.Line("throw new ArgumentNullException(name);");
+        w.Close();
+        w.Line();
+        w.Open("if (value.Length == 0)");
+        w.Line("throw new ArgumentException(\"The value cannot be empty.\", name);");
+        w.Close();
+        w.Close();
+        w.Line();
+        w.Line("// System.Uri collapses dot segments, so '.' or '..' would reach another endpoint.");
+        w.Open("internal static void PathSegment(string value, string name)");
+        w.Line("Required(value, name);");
+        w.Line();
+        w.Open("if (value == \".\" || value == \"..\")");
+        w.Line("throw new ArgumentException(\"A path argument cannot be '.' or '..'.\", name);");
+        w.Close();
+        w.Close();
+        w.Line();
+        w.Line("// Takes an enum struct's Value: empty means default(T); null means an optional argument left out.");
+        w.Open("internal static void NotDefault(string? value, string name)");
+        w.Open("if (value != null && value.Length == 0)");
+        w.Line("throw new ArgumentException(\"The value cannot be default.\", name);");
+        w.Close();
+        w.Close();
+        w.Line();
+        w.Open("internal static List<string>? Items(IEnumerable<string>? values, string name)");
+        w.Open("if (values == null)");
+        w.Line("return null;");
+        w.Close();
+        w.Line();
+        w.Line("List<string> list = new List<string>(values);");
+        w.Open("foreach (string value in list)");
+        w.Open("if (string.IsNullOrEmpty(value))");
+        w.Line("throw new ArgumentException(\"The list cannot contain a null, empty or default element.\", name);");
+        w.Close();
+        w.Close();
+        w.Line();
+        w.Line("return list;");
+        w.Close();
+        w.Close();
+        w.Close();
+        return w.ToString();
+    }
+
+    // Hand-written one-line summaries for the group classes and client properties; not taken from the spec.
+    static readonly Dictionary<string, string> GroupSummaries = new()
+    {
+        ["MarketApi"] = "Market data: prices, order book, trades, candles, stock information, rankings, sectors and calendars.",
+        ["AccountApi"] = "Accounts, holdings and transaction history.",
+        ["OrdersApi"] = "Orders: create, modify, cancel and query orders; buying power, sellable quantity and commissions.",
+        ["ConditionalOrdersApi"] = "Conditional orders: create, modify, cancel and query them.",
+    };
+
+    static string GroupSummary(string className) =>
+        GroupSummaries.TryGetValue(className, out string? summary) ? summary : throw Fail($"{className}: add a summary to the group summary table");
+
     static string EmitClient()
     {
         Writer w = Header();
@@ -1027,6 +1090,7 @@ static class Generator
         {
             string field = $"_{char.ToLowerInvariant(className[0])}{className[1..]}";
             w.Line();
+            w.Line($"/// <summary>{GroupSummary(className)}</summary>");
             w.Line($"public {className} {className[..^3]} => {field} ??= new {className}(Transport);");
         }
 
@@ -1041,6 +1105,7 @@ static class Generator
             "System", "System.Collections.Generic", "System.Linq", "System.Net.Http", "System.Threading",
             "System.Threading.Tasks", "TossInvestSharp.Models");
         w.Open("namespace TossInvestSharp");
+        w.Line($"/// <summary>{GroupSummary(className)}</summary>");
         w.Open($"public sealed partial class {className}");
         w.Line("private readonly Internal.TossTransport _transport;");
         w.Line();
@@ -1082,11 +1147,27 @@ static class Generator
         string method = char.ToUpperInvariant(op.Method[0]) + op.Method[1..];
         w.Line($"/// <summary>{method.ToUpperInvariant()} {XmlEscape(op.Path)}</summary>");
         w.Open($"public {returnType} {op.Name}({string.Join(", ", sig)})");
+        bool checks = false;
+        foreach (Param p in op.Params.Where(p => p.Required))
+        {
+            checks |= EmitCheck(w, p);
+        }
+
         if (op.BodyType != null)
         {
             w.Open("if (request == null)");
             w.Line("throw new ArgumentNullException(nameof(request));");
             w.Close();
+            checks = true;
+        }
+
+        foreach (Param p in op.Params.Where(p => !p.Required))
+        {
+            checks |= EmitCheck(w, p);
+        }
+
+        if (checks)
+        {
             w.Line();
         }
 
@@ -1108,7 +1189,9 @@ static class Generator
                 string value = p.Type.Kind switch
                 {
                     Kind.Enum => p.Required ? $"{p.CsName}.Value" : $"{p.CsName}?.Value",
-                    Kind.List when p.Type.Item!.Kind == Kind.Enum => $"{p.CsName}{(p.Required ? "" : "?")}.Select(v => v.Value)",
+                    Kind.List when p.Required => throw Fail($"{op.Method} {op.Path} parameter '{p.WireName}': required array parameters are not supported"),
+                    Kind.List when p.Type.Item!.Kind == Kind.Enum => $"GeneratedArguments.Items({p.CsName}?.Select(v => v.Value), nameof({p.CsName}))",
+                    Kind.List => $"GeneratedArguments.Items({p.CsName}, nameof({p.CsName}))",
                     _ => p.CsName,
                 };
                 w.Line($"GeneratedQuery.Add(query, \"{p.WireName}\", {value});");
@@ -1121,6 +1204,25 @@ static class Generator
             + $"{(queryParams.Count > 0 ? "query" : "null")}, {body}, account: {Bool(op.Account)}, "
             + $"nonIdempotent: {Bool(op.NonIdempotent)}, cancellationToken);");
         w.Close();
+    }
+
+    // Lists are checked where they are added to the query, so they are enumerated once.
+    static bool EmitCheck(Writer w, Param p)
+    {
+        string value = p.Type.Kind == Kind.Enum ? $"{p.CsName}{(p.Required ? "" : "?")}.Value" : p.CsName;
+        string? check = (p.In, p.Type.Kind) switch
+        {
+            ("path", _) => $"GeneratedArguments.PathSegment({value}, nameof({p.CsName}));",
+            (_, Kind.String) when p.Required => $"GeneratedArguments.Required({value}, nameof({p.CsName}));",
+            (_, Kind.Enum) => $"GeneratedArguments.NotDefault({value}, nameof({p.CsName}));",
+            _ => null,
+        };
+        if (check != null)
+        {
+            w.Line(check);
+        }
+
+        return check != null;
     }
 
     static string ParamType(CsType t) => t.Kind == Kind.List ? $"IEnumerable<{t.Item!.Text}>" : t.Text;

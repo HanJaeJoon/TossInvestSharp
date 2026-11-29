@@ -12,12 +12,16 @@ namespace TossInvestSharp
         private OrdersApi? _ordersApi;
         private ConditionalOrdersApi? _conditionalOrdersApi;
 
+        /// <summary>Market data: prices, order book, trades, candles, stock information, rankings, sectors and calendars.</summary>
         public MarketApi Market => _marketApi ??= new MarketApi(Transport);
 
+        /// <summary>Accounts, holdings and transaction history.</summary>
         public AccountApi Account => _accountApi ??= new AccountApi(Transport);
 
+        /// <summary>Orders: create, modify, cancel and query orders; buying power, sellable quantity and commissions.</summary>
         public OrdersApi Orders => _ordersApi ??= new OrdersApi(Transport);
 
+        /// <summary>Conditional orders: create, modify, cancel and query them.</summary>
         public ConditionalOrdersApi ConditionalOrders => _conditionalOrdersApi ??= new ConditionalOrdersApi(Transport);
     }
 }

@@ -13,6 +13,7 @@ using TossInvestSharp.Models;
 
 namespace TossInvestSharp
 {
+    /// <summary>Orders: create, modify, cancel and query orders; buying power, sellable quantity and commissions.</summary>
     public sealed partial class OrdersApi
     {
         private readonly Internal.TossTransport _transport;
@@ -25,6 +26,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/orders</summary>
         public Task<PaginatedOrderResponse> GetOrdersAsync(OrderStatusFilter status, string? symbol = null, DateTime? from = null, DateTime? to = null, string? cursor = null, int? limit = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.NotDefault(status.Value, nameof(status));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "status", status.Value);
             GeneratedQuery.Add(query, "symbol", symbol);
@@ -49,12 +52,15 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/orders/{orderId}</summary>
         public Task<Order> GetOrderAsync(string orderId, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(orderId, nameof(orderId));
+
             return _transport.SendAsync<Order>(HttpMethod.Get, "/api/v1/orders/" + Uri.EscapeDataString(orderId), "ORDER_HISTORY", null, null, account: true, nonIdempotent: false, cancellationToken);
         }
 
         /// <summary>POST /api/v1/orders/{orderId}/modify</summary>
         public Task<OrderOperationResponse> ModifyOrderAsync(string orderId, OrderModifyRequest request, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(orderId, nameof(orderId));
             if (request == null)
             {
                 throw new ArgumentNullException(nameof(request));
@@ -66,12 +72,16 @@ namespace TossInvestSharp
         /// <summary>POST /api/v1/orders/{orderId}/cancel</summary>
         public Task<OrderOperationResponse> CancelOrderAsync(string orderId, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(orderId, nameof(orderId));
+
             return _transport.SendAsync<OrderOperationResponse>(HttpMethod.Post, "/api/v1/orders/" + Uri.EscapeDataString(orderId) + "/cancel", "ORDER", null, new object(), account: true, nonIdempotent: false, cancellationToken);
         }
 
         /// <summary>GET /api/v1/buying-power</summary>
         public Task<BuyingPowerResponse> GetBuyingPowerAsync(Currency currency, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.NotDefault(currency.Value, nameof(currency));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "currency", currency.Value);
             return _transport.SendAsync<BuyingPowerResponse>(HttpMethod.Get, "/api/v1/buying-power", "ORDER_INFO", query, null, account: true, nonIdempotent: false, cancellationToken);
@@ -80,6 +90,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/sellable-quantity</summary>
         public Task<SellableQuantityResponse> GetSellableQuantityAsync(string symbol, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.Required(symbol, nameof(symbol));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "symbol", symbol);
             return _transport.SendAsync<SellableQuantityResponse>(HttpMethod.Get, "/api/v1/sellable-quantity", "ORDER_INFO", query, null, account: true, nonIdempotent: false, cancellationToken);

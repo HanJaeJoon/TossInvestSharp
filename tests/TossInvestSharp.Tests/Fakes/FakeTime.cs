@@ -81,11 +81,16 @@ namespace TossInvestSharp.Tests.Fakes
         }
 
         /// <summary>A client over <paramref name="handler"/> with this time; <paramref name="configure"/> adjusts the options.</summary>
-        public TossInvestClient CreateClient(FakeHttpHandler handler, Action<TossInvestOptions>? configure = null)
+        public TossInvestClient CreateClient(FakeHttpHandler handler, Action<TossInvestOptions>? configure = null, bool ownsHttpClient = true) =>
+            CreateClient(handler, Clock, configure, ownsHttpClient);
+
+        /// <summary>A client over <paramref name="handler"/> with any clock.</summary>
+        public static TossInvestClient CreateClient(
+            FakeHttpHandler handler, TransportClock clock, Action<TossInvestOptions>? configure = null, bool ownsHttpClient = true)
         {
             var options = new TossInvestOptions { ClientId = "id", ClientSecret = "secret", AccountNo = "123-45-678901" };
             configure?.Invoke(options);
-            return new TossInvestClient(options, new HttpClient(handler), ownsHttpClient: true, Clock);
+            return new TossInvestClient(options, new HttpClient(handler), ownsHttpClient, clock);
         }
     }
 }

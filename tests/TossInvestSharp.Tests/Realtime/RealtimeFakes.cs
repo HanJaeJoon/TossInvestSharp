@@ -57,10 +57,18 @@ namespace TossInvestSharp.Tests.Realtime
                 now += by;
         }
 
+        /// <summary>Delays up to this length complete at once and move <see cref="Now"/>. Zero: none.</summary>
+        public TimeSpan AutoFire { get; set; }
+
         private Task Delay(TimeSpan length, CancellationToken cancellationToken)
         {
             if (length <= TimeSpan.Zero)
                 return Task.CompletedTask;
+            if (length <= AutoFire)
+            {
+                Advance(length);
+                return Task.CompletedTask;
+            }
             var delay = new PendingDelay(length);
             lock (gate)
                 pending.Add(delay);
@@ -405,6 +413,8 @@ namespace TossInvestSharp.Tests.Realtime
         {
             var clientOptions = new TossInvestOptions { ClientId = "id", ClientSecret = "secret", AccountSeq = 3 };
             configureClient?.Invoke(clientOptions);
+            // The loop and the first caller both declare the first set, so the declaration pacer waits on every first call.
+            Time.AutoFire = TimeSpan.FromMilliseconds(250);
             Client = new TossInvestClient(clientOptions, new HttpClient(Http), ownsHttpClient: true, Time.Clock);
             var options = new TossRealtimeOptions();
             configure?.Invoke(options);

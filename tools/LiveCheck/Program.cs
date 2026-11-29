@@ -64,7 +64,7 @@ async Task Step(string name, Func<Task<string>> run)
         var extra = ex switch
         {
             TossApiException api => $" status={(int)api.StatusCode} code={api.Code} requestId={api.RequestId}",
-            TossTokenException token => $" status={token.StatusCode} error={token.Error}",
+            TossTokenException token => $" status={(int?)token.StatusCode} error={token.Error}",
             TossRealtimeException realtime => $" code={realtime.Code}",
             _ => "",
         };

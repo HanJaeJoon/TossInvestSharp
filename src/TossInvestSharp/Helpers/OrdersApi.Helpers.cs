@@ -38,6 +38,8 @@ namespace TossInvestSharp
         {
             if (orderId is null)
                 throw new ArgumentNullException(nameof(orderId));
+            if (orderId.Length == 0)
+                throw new ArgumentException("The order id cannot be empty.", nameof(orderId));
             if (maxPages < 1)
                 throw new ArgumentOutOfRangeException(nameof(maxPages), maxPages, "At least one page must be searched.");
             var pages = 0;

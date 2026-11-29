@@ -13,6 +13,7 @@ using TossInvestSharp.Models;
 
 namespace TossInvestSharp
 {
+    /// <summary>Market data: prices, order book, trades, candles, stock information, rankings, sectors and calendars.</summary>
     public sealed partial class MarketApi
     {
         private readonly Internal.TossTransport _transport;
@@ -25,6 +26,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/orderbook</summary>
         public Task<OrderbookResponse> GetOrderbookAsync(string symbol, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.Required(symbol, nameof(symbol));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "symbol", symbol);
             return _transport.SendAsync<OrderbookResponse>(HttpMethod.Get, "/api/v1/orderbook", "MARKET_DATA", query, null, account: false, nonIdempotent: false, cancellationToken);
@@ -33,6 +36,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/prices</summary>
         public Task<IReadOnlyList<PriceResponse>> GetPricesAsync(string symbols, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.Required(symbols, nameof(symbols));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "symbols", symbols);
             return _transport.SendAsync<IReadOnlyList<PriceResponse>>(HttpMethod.Get, "/api/v1/prices", "MARKET_DATA", query, null, account: false, nonIdempotent: false, cancellationToken);
@@ -41,6 +46,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/trades</summary>
         public Task<IReadOnlyList<Trade>> GetTradesAsync(string symbol, int? count = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.Required(symbol, nameof(symbol));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "symbol", symbol);
             GeneratedQuery.Add(query, "count", count);
@@ -50,6 +57,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/price-limits</summary>
         public Task<PriceLimitResponse> GetPriceLimitAsync(string symbol, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.Required(symbol, nameof(symbol));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "symbol", symbol);
             return _transport.SendAsync<PriceLimitResponse>(HttpMethod.Get, "/api/v1/price-limits", "MARKET_DATA", query, null, account: false, nonIdempotent: false, cancellationToken);
@@ -58,6 +67,9 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/candles</summary>
         public Task<CandlePageResponse> GetCandlesAsync(string symbol, CandleInterval interval, int? count = null, DateTimeOffset? before = null, bool? adjusted = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.Required(symbol, nameof(symbol));
+            GeneratedArguments.NotDefault(interval.Value, nameof(interval));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "symbol", symbol);
             GeneratedQuery.Add(query, "interval", interval.Value);
@@ -70,6 +82,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/stocks</summary>
         public Task<IReadOnlyList<StockInfo>> GetStocksAsync(string symbols, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.Required(symbols, nameof(symbols));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "symbols", symbols);
             return _transport.SendAsync<IReadOnlyList<StockInfo>>(HttpMethod.Get, "/api/v1/stocks", "STOCK", query, null, account: false, nonIdempotent: false, cancellationToken);
@@ -78,6 +92,10 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/stocks/all</summary>
         public Task<IReadOnlyList<ListedStock>> ListStocksAsync(StockMarket market, ListingStatus? status = null, SecurityType? securityType = null, bool? commonShare = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.NotDefault(market.Value, nameof(market));
+            GeneratedArguments.NotDefault(status?.Value, nameof(status));
+            GeneratedArguments.NotDefault(securityType?.Value, nameof(securityType));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "market", market.Value);
             GeneratedQuery.Add(query, "status", status?.Value);
@@ -89,12 +107,16 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/stocks/{symbol}/warnings</summary>
         public Task<IReadOnlyList<StockWarning>> GetStockWarningsAsync(string symbol, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(symbol, nameof(symbol));
+
             return _transport.SendAsync<IReadOnlyList<StockWarning>>(HttpMethod.Get, "/api/v1/stocks/" + Uri.EscapeDataString(symbol) + "/warnings", "STOCK", null, null, account: false, nonIdempotent: false, cancellationToken);
         }
 
         /// <summary>GET /api/v1/stocks/{symbol}/investor-trading</summary>
         public Task<StockInvestorTradingResponse> GetStockInvestorTradingAsync(string symbol, int? count = null, DateTime? until = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(symbol, nameof(symbol));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "count", count);
             GeneratedQuery.Add(query, "until", until);
@@ -104,6 +126,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/stocks/{symbol}/program-trades</summary>
         public Task<ProgramTradesResponse> GetStockProgramTradesAsync(string symbol, int? count = null, DateTime? until = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(symbol, nameof(symbol));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "count", count);
             GeneratedQuery.Add(query, "until", until);
@@ -113,6 +137,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/stocks/{symbol}/short-selling</summary>
         public Task<ShortSellingResponse> GetStockShortSellingAsync(string symbol, int? count = null, DateTime? until = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(symbol, nameof(symbol));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "count", count);
             GeneratedQuery.Add(query, "until", until);
@@ -122,6 +148,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/stocks/{symbol}/credit-trades</summary>
         public Task<CreditTradesResponse> GetStockCreditTradesAsync(string symbol, int? count = null, DateTime? until = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(symbol, nameof(symbol));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "count", count);
             GeneratedQuery.Add(query, "until", until);
@@ -131,6 +159,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/stocks/{symbol}/securities-lending</summary>
         public Task<SecuritiesLendingResponse> GetStockSecuritiesLendingAsync(string symbol, int? count = null, DateTime? until = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(symbol, nameof(symbol));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "count", count);
             GeneratedQuery.Add(query, "until", until);
@@ -140,6 +170,9 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/exchange-rate</summary>
         public Task<ExchangeRateResponse> GetExchangeRateAsync(Currency baseCurrency, Currency quoteCurrency, DateTimeOffset? dateTime = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.NotDefault(baseCurrency.Value, nameof(baseCurrency));
+            GeneratedArguments.NotDefault(quoteCurrency.Value, nameof(quoteCurrency));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "baseCurrency", baseCurrency.Value);
             GeneratedQuery.Add(query, "quoteCurrency", quoteCurrency.Value);
@@ -166,6 +199,10 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/rankings</summary>
         public Task<RankingResponse> GetRankingsAsync(RankingType type, MarketCountry marketCountry, RankingDuration duration, bool? excludeInvestmentCaution = null, int? count = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.NotDefault(type.Value, nameof(type));
+            GeneratedArguments.NotDefault(marketCountry.Value, nameof(marketCountry));
+            GeneratedArguments.NotDefault(duration.Value, nameof(duration));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "type", type.Value);
             GeneratedQuery.Add(query, "marketCountry", marketCountry.Value);
@@ -186,6 +223,8 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/market-indicators/prices</summary>
         public Task<IReadOnlyList<MarketIndicatorPriceResponse>> GetMarketIndicatorPricesAsync(string symbols, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.Required(symbols, nameof(symbols));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "symbols", symbols);
             return _transport.SendAsync<IReadOnlyList<MarketIndicatorPriceResponse>>(HttpMethod.Get, "/api/v1/market-indicators/prices", "MARKET_INDICATOR", query, null, account: false, nonIdempotent: false, cancellationToken);
@@ -194,6 +233,9 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/market-indicators/{symbol}/candles</summary>
         public Task<MarketIndicatorCandlePageResponse> GetMarketIndicatorCandlesAsync(string symbol, CandleInterval interval, int? count = null, DateTimeOffset? before = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(symbol, nameof(symbol));
+            GeneratedArguments.NotDefault(interval.Value, nameof(interval));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "interval", interval.Value);
             GeneratedQuery.Add(query, "count", count);
@@ -204,6 +246,9 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/market-indicators/{symbol}/investor-trading</summary>
         public Task<InvestorTradingResponse> GetMarketIndicatorInvestorTradingAsync(InvestorTradingMarket symbol, InvestorTradingInterval interval, int? count = null, DateTime? until = null, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(symbol.Value, nameof(symbol));
+            GeneratedArguments.NotDefault(interval.Value, nameof(interval));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "interval", interval.Value);
             GeneratedQuery.Add(query, "count", count);
@@ -220,6 +265,10 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/sectors/rankings</summary>
         public Task<SectorRankingResponse> GetSectorRankingsAsync(SectorRankingType type, MarketCountry marketCountry, SectorDuration duration, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.NotDefault(type.Value, nameof(type));
+            GeneratedArguments.NotDefault(marketCountry.Value, nameof(marketCountry));
+            GeneratedArguments.NotDefault(duration.Value, nameof(duration));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "type", type.Value);
             GeneratedQuery.Add(query, "marketCountry", marketCountry.Value);
@@ -230,6 +279,9 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/sectors/{sectorId}</summary>
         public Task<SectorDetailResponse> GetSectorAsync(string sectorId, MarketCountry marketCountry, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(sectorId, nameof(sectorId));
+            GeneratedArguments.NotDefault(marketCountry.Value, nameof(marketCountry));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "marketCountry", marketCountry.Value);
             return _transport.SendAsync<SectorDetailResponse>(HttpMethod.Get, "/api/v1/sectors/" + Uri.EscapeDataString(sectorId), "SECTOR", query, null, account: false, nonIdempotent: false, cancellationToken);
@@ -238,6 +290,9 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/sectors/{sectorId}/stocks</summary>
         public Task<SectorStocksResponse> GetSectorStocksAsync(string sectorId, MarketCountry marketCountry, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(sectorId, nameof(sectorId));
+            GeneratedArguments.NotDefault(marketCountry.Value, nameof(marketCountry));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "marketCountry", marketCountry.Value);
             return _transport.SendAsync<SectorStocksResponse>(HttpMethod.Get, "/api/v1/sectors/" + Uri.EscapeDataString(sectorId) + "/stocks", "SECTOR", query, null, account: false, nonIdempotent: false, cancellationToken);
@@ -246,6 +301,9 @@ namespace TossInvestSharp
         /// <summary>GET /api/v1/sectors/{sectorId}/etfs</summary>
         public Task<SectorEtfsResponse> GetSectorEtfsAsync(string sectorId, MarketCountry marketCountry, CancellationToken cancellationToken = default)
         {
+            GeneratedArguments.PathSegment(sectorId, nameof(sectorId));
+            GeneratedArguments.NotDefault(marketCountry.Value, nameof(marketCountry));
+
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
             GeneratedQuery.Add(query, "marketCountry", marketCountry.Value);
             return _transport.SendAsync<SectorEtfsResponse>(HttpMethod.Get, "/api/v1/sectors/" + Uri.EscapeDataString(sectorId) + "/etfs", "SECTOR", query, null, account: false, nonIdempotent: false, cancellationToken);

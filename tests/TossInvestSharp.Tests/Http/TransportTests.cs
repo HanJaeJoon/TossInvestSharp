@@ -125,8 +125,8 @@ namespace TossInvestSharp.Tests.Http
 
             var ex = await Assert.ThrowsAsync<TossNotSentException>(() => PlaceOrder(client));
 
-            Assert.True(ex.IsRetryable);
-            Assert.IsType<TossInvestException>(ex.InnerException);
+            Assert.False(ex.IsRetryable);
+            Assert.IsType<TossNotSentException>(ex.InnerException);
             Assert.DoesNotContain("12345678901", ex.ToString());
             Assert.Empty(handler.To("/api/v1/orders"));
         }
@@ -156,7 +156,7 @@ namespace TossInvestSharp.Tests.Http
 
             var ex = await Assert.ThrowsAsync<TossTokenException>(() => PlaceOrder(client));
 
-            Assert.Equal(403, ex.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, ex.StatusCode);
         }
 
         [Fact]
@@ -215,7 +215,7 @@ namespace TossInvestSharp.Tests.Http
 
             var ex = await Assert.ThrowsAsync<TossTokenException>(() => Get(client, "/api/v1/prices"));
 
-            Assert.Equal(403, ex.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, ex.StatusCode);
             Assert.Equal("access_denied", ex.Error);
             Assert.Equal("ip not allowed", ex.ErrorDescription);
             Assert.Equal(body, ex.Body);
@@ -520,17 +520,18 @@ namespace TossInvestSharp.Tests.Http
         }
 
         [Theory]
-        [InlineData("[]", "empty")]
-        [InlineData("null", "null")]
-        public async Task An_empty_or_null_account_list_is_TossNotSentException(string accounts, string expected)
+        [InlineData("[]", "empty", false)]
+        [InlineData("null", "null", true)]
+        public async Task An_empty_or_null_account_list_is_TossNotSentException(string accounts, string expected, bool retryable)
         {
             handler.OnResult("/api/v1/accounts", accounts);
             using var client = time.CreateClient(handler);
 
             var ex = await Assert.ThrowsAsync<TossNotSentException>(() => PlaceOrder(client));
 
-            Assert.True(ex.IsRetryable);
-            Assert.Contains(expected, Assert.IsType<TossInvestException>(ex.InnerException).Message);
+            // An empty list is a configuration error; an unparsable one is not.
+            Assert.Equal(retryable, ex.IsRetryable);
+            Assert.Contains(expected, ex.InnerException!.Message);
             Assert.Empty(handler.To("/api/v1/orders"));
         }
 

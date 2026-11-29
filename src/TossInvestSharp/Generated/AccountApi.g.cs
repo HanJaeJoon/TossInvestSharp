@@ -13,6 +13,7 @@ using TossInvestSharp.Models;
 
 namespace TossInvestSharp
 {
+    /// <summary>Accounts, holdings and transaction history.</summary>
     public sealed partial class AccountApi
     {
         private readonly Internal.TossTransport _transport;
@@ -40,7 +41,7 @@ namespace TossInvestSharp
         public Task<PaginatedTransactionResponse> GetTransactionsAsync(IEnumerable<TransactionType>? transactionTypes = null, DateTime? from = null, DateTime? to = null, string? cursor = null, int? limit = null, CancellationToken cancellationToken = default)
         {
             List<KeyValuePair<string, string>> query = new List<KeyValuePair<string, string>>();
-            GeneratedQuery.Add(query, "transactionTypes", transactionTypes?.Select(v => v.Value));
+            GeneratedQuery.Add(query, "transactionTypes", GeneratedArguments.Items(transactionTypes?.Select(v => v.Value), nameof(transactionTypes)));
             GeneratedQuery.Add(query, "from", from);
             GeneratedQuery.Add(query, "to", to);
             GeneratedQuery.Add(query, "cursor", cursor);

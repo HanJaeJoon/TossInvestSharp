@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 
 namespace TossInvestSharp.Internal
@@ -9,7 +10,10 @@ namespace TossInvestSharp.Internal
     /// </summary>
     internal sealed class TokenManager
     {
-        /// <summary>The cached token counts as expired this long before <c>expires_in</c>, to avoid 401s at the boundary.</summary>
+        /// <summary>
+        /// The cached token counts as expired this long before <c>expires_in</c>, to avoid 401s at the boundary; half of
+        /// <c>expires_in</c> when that is shorter, so a short-lived token is still cached.
+        /// </summary>
         internal static readonly TimeSpan ExpiryMargin = TimeSpan.FromSeconds(60);
 
         /// <summary>After an issue fails (retries included), the same failure is rethrown this long without a new attempt.</summary>
@@ -23,6 +27,7 @@ namespace TossInvestSharp.Internal
         private readonly TimeSpan timeout;
         private readonly int maxRetries;
         private readonly TransportClock clock;
+        private readonly CancellationToken disposed;
 
         private string? token;
         private TimeSpan expiresAt;
@@ -32,7 +37,7 @@ namespace TossInvestSharp.Internal
 
         internal TokenManager(
             HttpClient http, Uri baseAddress, string clientId, string clientSecret, TimeSpan timeout, int maxRetries,
-            TransportClock clock)
+            TransportClock clock, CancellationToken disposed)
         {
             this.http = http;
             tokenUri = new Uri(baseAddress.AbsoluteUri.TrimEnd('/') + "/oauth2/token");
@@ -41,6 +46,7 @@ namespace TossInvestSharp.Internal
             this.timeout = timeout;
             this.maxRetries = maxRetries;
             this.clock = clock;
+            this.disposed = disposed;
         }
 
         /// <summary>
@@ -49,6 +55,8 @@ namespace TossInvestSharp.Internal
         /// </summary>
         internal Task<string> GetTokenAsync(CancellationToken cancellationToken)
         {
+            if (disposed.IsCancellationRequested)
+                return Task.FromException<string>(TossTransport.Disposed());
             Task<string> task;
             lock (gate)
             {
@@ -58,7 +66,7 @@ namespace TossInvestSharp.Internal
                 if (issuing is null)
                 {
                     if (lastFailure is not null && now - lastFailureAt < FailureCooldown)
-                        return Task.FromException<string>(lastFailure);
+                        return Task.FromException<string>(new TossTokenException(lastFailure, FailureCooldown - (now - lastFailureAt)));
                     var source = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
                     issuing = source.Task;
                     // Observed here so a failure nobody awaits (every caller cancelled) is not an unobserved exception.
@@ -94,7 +102,7 @@ namespace TossInvestSharp.Internal
                 lock (gate)
                 {
                     token = accessToken;
-                    expiresAt = clock.Now() + expiresIn - ExpiryMargin;
+                    expiresAt = clock.Now() + expiresIn - TimeSpan.FromTicks(Math.Min(ExpiryMargin.Ticks, expiresIn.Ticks / 2));
                     lastFailure = null;
                     issuing = null;
                 }
@@ -102,7 +110,14 @@ namespace TossInvestSharp.Internal
             }
             catch (Exception ex)
             {
-                var failure = ex as TossTokenException ?? new TossTokenException(0, null, null, "", ex);
+                if (disposed.IsCancellationRequested)
+                {
+                    lock (gate)
+                        issuing = null;
+                    source.SetException(TossTransport.Disposed());
+                    return;
+                }
+                var failure = ex as TossTokenException ?? new TossTokenException(null, null, null, "", ex);
                 lock (gate)
                 {
                     lastFailure = failure;
@@ -123,14 +138,22 @@ namespace TossInvestSharp.Internal
                 }
                 catch (TossTokenException ex) when (ex.IsRetryable && retry <= maxRetries)
                 {
-                    await clock.Delay(Backoff.Compute(retry, clock.Jitter()), CancellationToken.None).ConfigureAwait(false);
+                    var wait = Backoff.Compute(retry, clock.Jitter());
+                    if (ex.RetryAfter is TimeSpan retryAfter)
+                    {
+                        if (retryAfter > TossTransport.MaxRetryAfter)
+                            throw;
+                        if (retryAfter > wait)
+                            wait = retryAfter;
+                    }
+                    await clock.Delay(wait, disposed).ConfigureAwait(false);
                 }
             }
         }
 
         private async Task<(string Token, TimeSpan ExpiresIn)> IssueOnceAsync()
         {
-            using var attempt = new CancellationTokenSource();
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(disposed);
             using var request = new HttpRequestMessage(HttpMethod.Post, tokenUri)
             {
                 Content = new FormUrlEncodedContent(new[]
@@ -142,27 +165,30 @@ namespace TossInvestSharp.Internal
             };
             request.Headers.Accept.ParseAdd("application/json");
 
-            int status;
+            HttpStatusCode status;
             string body;
             try
             {
                 clock.ScheduleTimeout(attempt, timeout);
                 using var response = await http.SendAsync(request, attempt.Token).ConfigureAwait(false);
-                status = (int)response.StatusCode;
+                status = response.StatusCode;
                 body = response.Content is null ? "" : await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
                     ReadOAuthError(body, out var error, out var description);
-                    throw new TossTokenException(status, error, description, body);
+                    throw new TossTokenException(status, error, description, body)
+                    {
+                        RetryAfter = (int)status == 429 ? response.Headers.RetryAfter?.Delta : null,
+                    };
                 }
             }
             catch (OperationCanceledException ex)
             {
-                throw new TossTokenException(0, null, null, "", new TimeoutException($"Token request timed out after {timeout}.", ex));
+                throw new TossTokenException(null, null, null, "", new TimeoutException($"Token request timed out after {timeout}.", ex));
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is IOException)
             {
-                throw new TossTokenException(0, null, null, "", ex);
+                throw new TossTokenException(null, null, null, "", ex);
             }
 
             if (TryReadToken(body, out var accessToken, out var expiresIn))

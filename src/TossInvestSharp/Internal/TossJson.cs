@@ -30,14 +30,17 @@ namespace TossInvestSharp.Internal
             {
                 if (reader.TryGetDecimal(out var number))
                     return number;
-                throw new JsonException("The JSON number does not fit a decimal.");
+                throw new JsonException("The JSON number does not fit System.Decimal.");
             }
             if (reader.TokenType != JsonTokenType.String)
                 throw new JsonException($"Expected a decimal string, got {reader.TokenType}.");
             var text = reader.GetString();
             if (decimal.TryParse(text, Style, CultureInfo.InvariantCulture, out var value))
                 return value;
-            throw new JsonException($"'{text}' is not a decimal.");
+            // double.TryParse also accepts "NaN" and "Infinity", which are not numbers that are merely too large.
+            throw new JsonException(double.TryParse(text, Style, CultureInfo.InvariantCulture, out _) && !text!.Any(char.IsLetter)
+                ? $"'{text}' does not fit System.Decimal."
+                : $"'{text}' is not a decimal.");
         }
 
         public override void Write(Utf8JsonWriter writer, decimal value, JsonSerializerOptions options) =>

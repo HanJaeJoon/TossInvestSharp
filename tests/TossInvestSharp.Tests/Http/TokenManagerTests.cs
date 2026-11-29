@@ -88,7 +88,7 @@ namespace TossInvestSharp.Tests.Http
             var first = await Assert.ThrowsAsync<TossTokenException>(() => tokens.GetTokenAsync(CancellationToken.None));
             time.Advance(TimeSpan.FromSeconds(9));
             var second = await Assert.ThrowsAsync<TossTokenException>(() => tokens.GetTokenAsync(CancellationToken.None));
-            Assert.Same(first, second);
+            Assert.Same(first, second.InnerException);
             Assert.Single(handler.TokenRequests);
 
             time.Advance(TimeSpan.FromSeconds(1));
@@ -115,7 +115,7 @@ namespace TossInvestSharp.Tests.Http
         }
 
         [Fact]
-        public async Task Network_errors_and_timeouts_are_status_0_and_retried()
+        public async Task Network_errors_and_timeouts_have_no_status_and_are_retried()
         {
             var calls = 0;
             handler.OnToken((_, ct) => Interlocked.Increment(ref calls) == 1
@@ -126,7 +126,7 @@ namespace TossInvestSharp.Tests.Http
 
             var ex = await Assert.ThrowsAsync<TossTokenException>(() => client.Transport.Tokens.GetTokenAsync(CancellationToken.None));
 
-            Assert.Equal(0, ex.StatusCode);
+            Assert.Null(ex.StatusCode);
             Assert.True(ex.IsRetryable);
             Assert.IsType<TimeoutException>(ex.InnerException);
             Assert.Equal(2, handler.TokenRequests.Count);
@@ -143,7 +143,7 @@ namespace TossInvestSharp.Tests.Http
 
             var ex = await Assert.ThrowsAsync<TossTokenException>(() => client.Transport.Tokens.GetTokenAsync(CancellationToken.None));
 
-            Assert.Equal(200, ex.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, ex.StatusCode);
             Assert.False(ex.IsRetryable);
             Assert.Equal("", ex.Body);
             Assert.DoesNotContain("leak", ex.Message);

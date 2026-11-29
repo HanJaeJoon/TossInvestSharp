@@ -8,11 +8,11 @@
     <Version>0.1.0</Version>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <Authors>HanJaeJoon</Authors>
-    <Description>Unofficial .NET client for the Toss Securities (tossinvest) Open API: OAuth token management, quotes, account and orders.</Description>
+    <Description>Unofficial .NET client for the Toss Securities (tossinvest) Open API: OAuth token management, quotes, account and orders, plus a realtime WebSocket client.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/HanJaeJoon/TossInvestSharp</PackageProjectUrl>
     <RepositoryUrl>https://github.com/HanJaeJoon/TossInvestSharp.git</RepositoryUrl>
-    <PackageTags>Toss, TossInvest, Toss Securities, OpenAPI, Trading, Stock, KRX, CSharp, .NET</PackageTags>
+    <PackageTags>Toss;TossInvest;TossSecurities;OpenAPI;Trading;Stock;KRX;WebSocket;CSharp;DotNet</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryType>git</RepositoryType>
     <Copyright>Copyright (c) HanJaeJoon</Copyright>

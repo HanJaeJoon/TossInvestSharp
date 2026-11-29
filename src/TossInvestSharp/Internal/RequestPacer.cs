@@ -12,6 +12,7 @@ namespace TossInvestSharp.Internal
         private readonly TransportClock clock;
         private TimeSpan interval;
         private TimeSpan nextAt = TimeSpan.Zero;
+        private TimeSpan? lastRelease;
         private bool pumping;
 
         internal RequestPacer(TimeSpan interval, TransportClock clock)
@@ -23,7 +24,16 @@ namespace TossInvestSharp.Internal
         internal TimeSpan Interval
         {
             get { lock (gate) return interval; }
-            set { lock (gate) interval = value; }
+            set
+            {
+                lock (gate)
+                {
+                    // The next slot was computed with the old interval; a longer one must apply to it already.
+                    if (value > interval && lastRelease is TimeSpan released && released + value > nextAt)
+                        nextAt = released + value;
+                    interval = value;
+                }
+            }
         }
 
         internal void SetRequestsPerSecond(int limit) => Interval = TimeSpan.FromTicks(TimeSpan.TicksPerSecond / limit);
@@ -84,7 +94,10 @@ namespace TossInvestSharp.Internal
                         if (wait > TimeSpan.Zero)
                             break;
                         if (waiters.Dequeue().TrySetResult(true))
+                        {
+                            lastRelease = now;
                             nextAt = now + interval;
+                        }
                     }
                 }
                 // A penalty during the wait only moves nextAt later; the loop re-checks it after waking.

@@ -19,6 +19,12 @@ namespace TossInvestSharp.Internal
         /// <summary>Pacer penalty and minimum wait after a 429 without <c>Retry-After</c>, as in the source.</summary>
         internal static readonly TimeSpan DefaultRateLimitPenalty = TimeSpan.FromSeconds(2);
 
+        /// <summary>
+        /// The longest <c>Retry-After</c> a call waits on. A longer one fails the call at once and penalizes the group for
+        /// this long only, so one 429 (for example from an edge) cannot freeze a group for everyone.
+        /// </summary>
+        internal static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(60);
+
         /// <summary>Requests per second for a group missing from <see cref="DefaultLimits"/> (the source's 250 ms).</summary>
         internal const int UnknownGroupLimit = 4;
 
@@ -57,6 +63,7 @@ namespace TossInvestSharp.Internal
         private readonly TimeSpan requestTimeout;
         private readonly int maxRetries;
         private readonly TransportClock clock;
+        private readonly CancellationTokenSource disposeSource = new CancellationTokenSource();
         private Task<long>? accountLookup;
 
         internal TossTransport(TossInvestOptions options, HttpClient http, TransportClock clock)
@@ -68,13 +75,28 @@ namespace TossInvestSharp.Internal
             accountSeq = options.AccountSeq;
             requestTimeout = options.RequestTimeout;
             maxRetries = options.MaxRetries;
-            Tokens = new TokenManager(http, options.BaseAddress, options.ClientId, options.ClientSecret, options.TokenTimeout, options.MaxRetries, clock);
+            Tokens = new TokenManager(http, options.BaseAddress, options.ClientId, options.ClientSecret, options.TokenTimeout, options.MaxRetries, clock, disposeSource.Token);
         }
 
         internal TokenManager Tokens { get; }
 
         /// <summary>The time source of this transport; the realtime client shares it.</summary>
         internal TransportClock Clock => clock;
+
+        /// <summary>
+        /// Marks the owning client disposed: later calls throw <see cref="ObjectDisposedException"/>, and calls in flight
+        /// or waiting end with it instead of being retried. Idempotent.
+        /// </summary>
+        internal void Dispose() => disposeSource.Cancel();
+
+        /// <summary>Throws <see cref="ObjectDisposedException"/> once the owning <see cref="TossInvestClient"/> was disposed.</summary>
+        internal void ThrowIfDisposed()
+        {
+            if (disposeSource.IsCancellationRequested)
+                throw Disposed();
+        }
+
+        internal static ObjectDisposedException Disposed() => new ObjectDisposedException(nameof(TossInvestClient));
 
         /// <summary>The pacer of a Rate Limits Group, created on first use.</summary>
         internal RequestPacer GetPacer(string rateLimitGroup)
@@ -127,6 +149,8 @@ namespace TossInvestSharp.Internal
         /// </summary>
         internal Task<long> ResolveAccountSeqAsync(CancellationToken cancellationToken)
         {
+            if (disposeSource.IsCancellationRequested)
+                return Task.FromException<long>(Disposed());
             if (accountSeq is long seq)
                 return Task.FromResult(seq);
             Task<long> lookup;
@@ -144,7 +168,7 @@ namespace TossInvestSharp.Internal
             var accounts = await SendAsync<List<AccountEntry>>(
                 HttpMethod.Get, "/api/v1/accounts", "ACCOUNT", null, null, account: false, nonIdempotent: false, CancellationToken.None).ConfigureAwait(false);
             if (accounts.Count == 0)
-                throw new TossInvestException("The account list of these credentials is empty.");
+                throw new TossNotSentException("The account list of these credentials is empty.", isRetryable: false);
             var wanted = DigitsOnly(accountNo);
             AccountEntry? chosen;
             if (wanted.Length > 0)
@@ -153,9 +177,11 @@ namespace TossInvestSharp.Internal
                 chosen = accounts.Count == 1 ? accounts[0] : null;
             if (chosen is not null)
                 return chosen.AccountSeq;
-            throw new TossInvestException(wanted.Length > 0
-                ? $"No account matches TossInvestOptions.AccountNo ({accounts.Count} accounts available)."
-                : $"The credentials have {accounts.Count} accounts: set TossInvestOptions.AccountNo or AccountSeq.");
+            throw new TossNotSentException(
+                wanted.Length > 0
+                    ? $"No account matches TossInvestOptions.AccountNo ({accounts.Count} accounts available)."
+                    : $"The credentials have {accounts.Count} accounts: set TossInvestOptions.AccountNo or AccountSeq.",
+                isRetryable: false);
         }
 
         private static string DigitsOnly(string? text)
@@ -173,6 +199,23 @@ namespace TossInvestSharp.Internal
             HttpMethod method, string path, string rateLimitGroup, IReadOnlyList<KeyValuePair<string, string>>? query,
             object? body, bool account, bool nonIdempotent, CancellationToken cancellationToken)
         {
+            ThrowIfDisposed();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, disposeSource.Token);
+            try
+            {
+                return await SendWithRetryAsync(method, path, rateLimitGroup, query, body, account, nonIdempotent, linked.Token).ConfigureAwait(false);
+            }
+            catch (Exception) when (disposeSource.IsCancellationRequested)
+            {
+                // Whatever the disposal interrupted (a wait, the token, the attempt, a disposed HttpClient) is not retried.
+                throw Disposed();
+            }
+        }
+
+        private async Task<(HttpStatusCode Status, string Body)> SendWithRetryAsync(
+            HttpMethod method, string path, string rateLimitGroup, IReadOnlyList<KeyValuePair<string, string>>? query,
+            object? body, bool account, bool nonIdempotent, CancellationToken cancellationToken)
+        {
             // Resolved before the retry loop; a failure here means the request itself was never sent.
             string? accountHeader = null;
             if (account)
@@ -183,7 +226,9 @@ namespace TossInvestSharp.Internal
                 }
                 catch (Exception ex) when (!(ex is TossTokenException) && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
                 {
-                    throw new TossNotSentException($"Account lookup failed, so {method} {path} was not sent.", isRetryable: true, ex);
+                    // A configuration error stays one; a transport failure of the lookup is worth retrying.
+                    var retryable = !(ex is TossNotSentException notSent && !notSent.IsRetryable);
+                    throw new TossNotSentException($"Account lookup failed, so {method} {path} was not sent.", retryable, ex);
                 }
             }
 
@@ -250,6 +295,12 @@ namespace TossInvestSharp.Internal
                             // The limit is per client and group, so every waiter of the group backs off, even when this call
                             // gives up. Rejected before processing, so retrying is safe for orders too.
                             var penalty = api.RetryAfter ?? DefaultRateLimitPenalty;
+                            if (penalty > MaxRetryAfter)
+                            {
+                                pacer.Penalize(MaxRetryAfter);
+                                retryable = false;
+                                break;
+                            }
                             pacer.Penalize(penalty);
                             if (penalty > wait)
                                 wait = penalty;

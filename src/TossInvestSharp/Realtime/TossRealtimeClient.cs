@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -31,10 +32,14 @@ namespace TossInvestSharp.Realtime
         private readonly SemaphoreSlim declareLock = new SemaphoreSlim(1, 1);
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
         private List<Topic> remembered = new List<Topic>();
+        private List<RealtimeSubscription> desired = new List<RealtimeSubscription>();
+        private long desiredVersion; // bumped by each SetSubscriptionsAsync
+        private long settledVersion; // the latest version the server answered
         private TaskCompletionSource<Session> ready = NewReady();
         private Task? run;
         private Exception? fatal;
         private bool disposed;
+        private bool pongSeen; // arms the PING answer check; kept across reconnects
         private long lastId;
         private int reading;
 
@@ -56,14 +61,29 @@ namespace TossInvestSharp.Realtime
         /// <summary>
         /// Replaces the whole subscription set (an empty set unsubscribes from everything) and returns the server's answer.
         /// Connects on first use and waits while the client is reconnecting. Targets the server rejects are not declared again
-        /// after a reconnect.
+        /// after a reconnect. The set passed last is declared on every connection until the server has answered it, so a call
+        /// that fails before the answer (including a failed account lookup or a cancellation) still takes effect once a
+        /// connection comes up.
         /// </summary>
         /// <exception cref="TossRealtimeException">
         /// The server refused the whole declaration (the previous set stays in effect), the connection attempt this call waited
-        /// for failed (<c>connect-failed</c>; the client keeps retrying), the connection closed before the answer
-        /// (<c>connection-closed</c>), the handshake was refused with 403 (<c>forbidden</c>), or token issuance failed for good
-        /// (<c>token-failed</c>).
+        /// for failed (<c>connect-failed</c>; the client keeps retrying and declares this set when the connection comes up, but
+        /// the result of that declaration, such as rejected targets, is not reported: call this method again after
+        /// <see cref="RealtimeConnectionState.Connected"/> to get it), the connection closed before the answer
+        /// (<c>connection-closed</c>), the handshake was refused with 403 (<c>forbidden</c>), token issuance failed for good
+        /// (<c>token-failed</c>), the account for the personal subscriptions cannot be chosen (<c>account-failed</c>), or the
+        /// <see cref="TossInvestClient"/> it was created from was disposed (<c>client-disposed</c>).
         /// </exception>
+        /// <exception cref="TossTokenException">
+        /// The account lookup for <see cref="RealtimeSubscription.Orders"/> or <see cref="RealtimeSubscription.ConditionalOrders"/>
+        /// without <see cref="TossInvestOptions.AccountSeq"/> could not get an access token. The client keeps the set and retries
+        /// the lookup on each connection.
+        /// </exception>
+        /// <exception cref="TossNotSentException">
+        /// That account lookup was not sent (the client keeps the set and retries), or found no single account to use
+        /// (<see cref="TossNotSentException.IsRetryable"/> is false: the client then stops with <c>account-failed</c>).
+        /// </exception>
+        /// <exception cref="TossApiException">That account lookup was answered with an error status. The client keeps the set and retries.</exception>
         /// <exception cref="TimeoutException">No answer within <see cref="TossRealtimeOptions.AckTimeout"/>.</exception>
         public async Task<SubscriptionResult> SetSubscriptionsAsync(
             IEnumerable<RealtimeSubscription> subscriptions, CancellationToken cancellationToken = default)
@@ -74,12 +94,13 @@ namespace TossInvestSharp.Realtime
             if (list.Any(s => s is null))
                 throw new ArgumentException("The subscriptions must not contain null.", nameof(subscriptions));
 
+            var version = Want(list);
             await declareLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 var topics = await ResolveAsync(list, cancellationToken).ConfigureAwait(false);
                 var session = await Tasks.WaitAsync(CurrentSession(), cancellationToken).ConfigureAwait(false);
-                return await session.DeclareAsync(topics, cancellationToken).ConfigureAwait(false);
+                return await session.DeclareAsync(topics, version, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -91,7 +112,7 @@ namespace TossInvestSharp.Realtime
         /// Reads events until the client is disposed. One reader at a time. The read loop never waits for the reader: trades
         /// and orderbooks beyond <see cref="TossRealtimeOptions.MarketDataBufferSize"/> drop the oldest, other events queue up.
         /// </summary>
-        /// <exception cref="TossRealtimeException">The client stopped: the handshake was refused with 403 (<c>forbidden</c>) or token issuance failed for good (<c>token-failed</c>).</exception>
+        /// <exception cref="TossRealtimeException">The client stopped: the handshake was refused with 403 (<c>forbidden</c>), token issuance failed for good (<c>token-failed</c>), the account for the personal subscriptions cannot be chosen (<c>account-failed</c>), or the <see cref="TossInvestClient"/> it was created from was disposed (<c>client-disposed</c>).</exception>
         public async IAsyncEnumerable<RealtimeEvent> ReadAllAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             if (Interlocked.Exchange(ref reading, 1) == 1)
@@ -142,6 +163,21 @@ namespace TossInvestSharp.Realtime
             // Observed so a failed attempt nobody waited for is not an unobserved exception.
             _ = source.Task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
             return source;
+        }
+
+        /// <summary>Records the set the client converges to and starts the connection loop. Returns the set's version.</summary>
+        private long Want(List<RealtimeSubscription> subscriptions)
+        {
+            lock (gate)
+            {
+                if (disposed)
+                    throw new ObjectDisposedException(nameof(TossRealtimeClient));
+                if (fatal is not null)
+                    ExceptionDispatchInfo.Capture(fatal).Throw();
+                desired = subscriptions;
+                run ??= Task.Run(() => RunAsync(stop.Token));
+                return ++desiredVersion;
+            }
         }
 
         private Task<Session> CurrentSession()
@@ -198,26 +234,51 @@ namespace TossInvestSharp.Realtime
                     string? token = null;
                     WebSocket? socket = null;
                     Session? session = null;
+                    var resolving = false;
                     try
                     {
                         token = await transport.Tokens.GetTokenAsync(stopToken).ConfigureAwait(false);
                         socket = await ConnectAsync(token, stopToken).ConfigureAwait(false);
                         session = new Session(this, socket, token, stopToken);
                         session.Start();
+                        List<RealtimeSubscription>? unsettled;
                         List<Topic> set;
+                        long version;
                         lock (gate)
+                        {
+                            unsettled = desiredVersion > settledVersion ? desired : null;
+                            version = unsettled is null ? settledVersion : desiredVersion;
                             set = remembered;
+                        }
+                        if (unsettled is not null)
+                        {
+                            resolving = true;
+                            set = await ResolveAsync(unsettled, stopToken).ConfigureAwait(false);
+                            resolving = false;
+                        }
                         if (set.Count > 0)
-                            await session.DeclareAsync(set, stopToken).ConfigureAwait(false);
+                            await session.DeclareAsync(set, version, stopToken).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (!stopToken.IsCancellationRequested)
                     {
                         session?.End(null);
                         socket?.Dispose();
+                        if (ex is ObjectDisposedException && (token is null || resolving))
+                        {
+                            Stop(new TossRealtimeException(
+                                "client-disposed", "The TossInvestClient this realtime client was created from has been disposed.", ex));
+                            return;
+                        }
                         if (ex is TossTokenException tokenError && !tokenError.IsRetryable)
                         {
                             // Wrong credentials or a refused IP: retrying would only hit /oauth2/token forever.
                             Stop(new TossRealtimeException("token-failed", "Could not get an access token: " + ex.Message, ex));
+                            return;
+                        }
+                        if (ex is TossNotSentException { IsRetryable: false })
+                        {
+                            // Several accounts and none configured, or no match: reconnecting never resolves it.
+                            Stop(new TossRealtimeException("account-failed", "Could not choose the account for the personal subscriptions: " + ex.Message, ex));
                             return;
                         }
                         var status = ex is RealtimeHandshakeException handshake ? handshake.StatusCode : 0;
@@ -234,8 +295,10 @@ namespace TossInvestSharp.Realtime
                             skipDelay = true;
                             continue;
                         }
-                        FailAttempt(ex as TossRealtimeException
-                            ?? new TossRealtimeException("connect-failed", "Could not connect to the realtime endpoint: " + ex.Message, ex));
+                        var failure = ex as TossRealtimeException
+                            ?? new TossRealtimeException("connect-failed", "Could not connect to the realtime endpoint: " + ex.Message, ex);
+                        FailAttempt(failure);
+                        events.Add(new ConnectionEvent(RealtimeConnectionState.ConnectFailed, failure));
                         retry++;
                         continue;
                     }
@@ -336,6 +399,7 @@ namespace TossInvestSharp.Realtime
                 switch (root.ValueKind == JsonValueKind.Object ? StringProperty(root, "type") : null)
                 {
                     case "pong":
+                        Volatile.Write(ref pongSeen, true);
                         return true;
                     case "subscriptions":
                         session.Acknowledge(StringProperty(root, "id"), root.Deserialize<AckFrame>(TossJson.Options)!);
@@ -465,6 +529,7 @@ namespace TossInvestSharp.Realtime
             private readonly Dictionary<string, Pending> pending = new Dictionary<string, Pending>(StringComparer.Ordinal);
             private bool ended;
             private Exception? endError;
+            private int received;
 
             internal Session(TossRealtimeClient owner, WebSocket socket, string token, CancellationToken stopToken)
             {
@@ -507,11 +572,11 @@ namespace TossInvestSharp.Realtime
                 cts.Cancel();
             }
 
-            internal async Task<SubscriptionResult> DeclareAsync(List<Topic> topics, CancellationToken cancellationToken)
+            internal async Task<SubscriptionResult> DeclareAsync(List<Topic> topics, long version, CancellationToken cancellationToken)
             {
                 await owner.declarePacer.AcquireAsync(cancellationToken).ConfigureAwait(false);
                 var id = Interlocked.Increment(ref owner.lastId).ToString(CultureInfo.InvariantCulture);
-                var entry = new Pending(topics);
+                var entry = new Pending(topics, version);
                 lock (gate)
                 {
                     if (ended)
@@ -560,7 +625,14 @@ namespace TossInvestSharp.Realtime
                 var result = new SubscriptionResult(ack.Subscribed ?? new List<string>(), rejected);
                 // Updated here, before the read loop can end, so a reconnect always re-declares the acknowledged set.
                 lock (owner.gate)
-                    owner.remembered = Without(entry.Topics, rejected);
+                {
+                    // A late answer to an older version must not undo a later call's result.
+                    if (entry.Version >= owner.settledVersion)
+                    {
+                        owner.settledVersion = entry.Version;
+                        owner.remembered = Without(entry.Topics, rejected);
+                    }
+                }
                 entry.Result.TrySetResult(result);
             }
 
@@ -569,6 +641,9 @@ namespace TossInvestSharp.Realtime
                 var entry = Take(id);
                 if (entry is null)
                     return false;
+                // Refused as a whole: the previous set stays in effect on the server, so remembered is kept.
+                lock (owner.gate)
+                    owner.settledVersion = Math.Max(owner.settledVersion, entry.Version);
                 entry.Result.TrySetException(error);
                 return true;
             }
@@ -636,6 +711,7 @@ namespace TossInvestSharp.Realtime
                     while (true)
                     {
                         var result = await Socket.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token).ConfigureAwait(false);
+                        Interlocked.Increment(ref received);
                         if (result.MessageType == WebSocketMessageType.Close)
                         {
                             End(null);
@@ -658,14 +734,34 @@ namespace TossInvestSharp.Realtime
                     return endError;
             }
 
+            /// <summary>Ends a half-open session: nothing at all arrived within the ack timeout of a PING.</summary>
+            private async Task ExpectAnswerAsync(int before)
+            {
+                try
+                {
+                    await owner.clock.Delay(owner.options.AckTimeout, cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                // Only once a pong was ever seen: the live server answering PING is documented but unobserved, and a wrong
+                // assumption must not reconnect a quiet market in a loop.
+                if (Volatile.Read(ref owner.pongSeen) && Volatile.Read(ref received) == before)
+                    End(new TimeoutException($"The server sent nothing within {owner.options.AckTimeout} of a PING."));
+            }
+
             private async Task PingLoopAsync()
             {
                 try
                 {
+                    // The first PING goes out at once, so a connection that freezes within its first interval is detected too.
                     while (true)
                     {
-                        await owner.clock.Delay(owner.options.PingInterval, cts.Token).ConfigureAwait(false);
+                        var before = Volatile.Read(ref received);
                         await SendAsync(PingFrame, cts.Token).ConfigureAwait(false);
+                        _ = ExpectAnswerAsync(before);
+                        await owner.clock.Delay(owner.options.PingInterval, cts.Token).ConfigureAwait(false);
                     }
                 }
                 catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -680,12 +776,15 @@ namespace TossInvestSharp.Realtime
 
         private sealed class Pending
         {
-            internal Pending(List<Topic> topics)
+            internal Pending(List<Topic> topics, long version)
             {
                 Topics = topics;
+                Version = version;
             }
 
             internal List<Topic> Topics { get; }
+
+            internal long Version { get; }
 
             internal TaskCompletionSource<SubscriptionResult> Result { get; } =
                 new TaskCompletionSource<SubscriptionResult>(TaskCreationOptions.RunContinuationsAsynchronously);

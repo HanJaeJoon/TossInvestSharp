@@ -12,7 +12,10 @@ nothing published, the GitHub repo is private.
 Verified against the live API with `tools/LiveCheck` (2026-11-29, a Sunday): token, REST reads, account header,
 closed-order paging, WebSocket handshake, subscription ack and a 200 s keepalive.
 Not yet verified live: order create/modify/cancel, conditional orders, realtime tick and order events,
-reconnect after `auth-revoked`, 429 handling.
+reconnect after `auth-revoked`, 429 handling, whether the server answers `PING` with a pong.
+Dogfooding round 1 is done (2026-11-29): findings, fixes and what was left for later are in `docs/dogfooding/round1.md`.
+The live check ran before those fixes. Since then the realtime client sends a `PING` right after connecting and declares
+the first subscription set twice; that path has not been run against the live service.
 
 ## Decisions (settled 2026-11-29)
 
@@ -34,6 +37,12 @@ reconnect after `auth-revoked`, 429 handling.
 - **Helpers**: only the ones that encode Toss API knowledge are ported (closed-order paging, find a closed
   order, `OrderStatus.IsOpen`/`IsClosed`, 200-symbol chunking, `IsBusinessDayAsync`). Autotrader policy is not
   (heuristic buy matching, fee rule, price filters, USD/KRW sanity range, domain types).
+- **Kept after dogfooding** (reasons in `docs/dogfooding/round1.md`): cancel and modify are retried on 5xx and
+  network errors (a lost response comes back as 409 `already-canceled` / `already-modified`); response models keep
+  `[JsonRequired]`; no logging hook, no trimming/AOT support, no `<param>` docs or range checks on generated methods.
+- **Realtime**: the last set passed to `SetSubscriptionsAsync` is the desired state, declared on every connection until
+  the server answers it. The half-open check (no frame within `AckTimeout` of a `PING`) arms only after a first `pong`,
+  because the live server's answer to `PING` was never observed.
 - **README is in Korean.** Code, comments, exception messages and commit messages are in English.
 
 ## Open decision (ask the user)
@@ -76,7 +85,8 @@ WebSocket must share one `TokenManager`.
 | `src/TossInvestSharp/Internal/` | Hand-ported transport: `TokenManager`, `RequestPacer`, retry, `TossTransport`, JSON converters |
 | `src/TossInvestSharp/Helpers/` | Hand-written partial members next to the generated ones |
 | `src/TossInvestSharp/Realtime/` | WebSocket client |
-| `tests/TossInvestSharp.Tests/` | `Http/`, `Generated/`, `Helpers/`, `Realtime/`, shared fakes in `Fakes/` |
+| `tests/TossInvestSharp.Tests/` | `Http/`, `Generated/`, `Helpers/`, `Realtime/`, shared fakes in `Fakes/`; `DogfoodRound1*Tests.cs` are the regression tests of the dogfooding findings |
+| `docs/dogfooding/` | Dogfooding records, one file per round |
 
 ## Rules
 
