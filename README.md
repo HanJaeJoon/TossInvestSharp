@@ -209,7 +209,7 @@ catch (TossInvestException ex)
 
 ## 실시간(WebSocket)
 
-> 실시간 클라이언트는 가짜 WebSocket을 쓴 테스트로만 검증했고, 아직 실제 서비스에 붙여 확인하지 않았습니다.
+> 실제 서비스에서는 연결, 구독 선언, 180초를 넘기는 연결 유지까지 확인했습니다(2026-11-29). 체결, 호가, 주문 이벤트 수신과 재연결은 아직 가짜 WebSocket 테스트로만 검증했습니다. 전체 범위는 [실제 API로 확인한 범위](#실제-api로-확인한-범위)에 있습니다.
 
 실시간 체결, 호가와 내 계좌의 주문 이벤트를 WebSocket으로 받습니다. 형식은 `TossInvestSharp.Realtime` 네임스페이스에 있고, 이벤트에 담긴 `Trade`, `OrderbookResponse`, `Order`는 REST와 같은 모델입니다.
 
@@ -296,6 +296,21 @@ await foreach (var e in realtime.ReadAllAsync(stoppingToken))
 - 캔들은 최신 것부터 옵니다.
 - 취소(`CANCELED`), 거부(`REJECTED`), 정정(`REPLACED`)된 주문에도 일부 체결이 있을 수 있습니다. 상태만 보지 말고 `Execution.FilledQuantity`도 확인하세요.
 - 그 밖의 운영 정보(장 운영 시간, 수수료, 오류 상황별 대응 등)는 공식 [FAQ](https://developers.tossinvest.com/docs/faq)를 참고하세요.
+
+## 실제 API로 확인한 범위
+
+Open API에는 샌드박스가 없어서 자동 테스트는 가짜 HTTP 처리기와 가짜 WebSocket으로만 돌립니다. 실제 서비스에는 `tools/LiveCheck`로 붙여 봤고, 2026-11-29 기준으로 확인한 범위는 다음과 같습니다.
+
+- 확인함: 토큰 발급, 현재가와 캔들 조회, 장 운영일 판정, 계좌 목록과 보유 종목 조회, 매수 가능 금액, 미체결 주문 조회, 종료 주문 페이지 넘기기, WebSocket 연결과 구독 선언, 180초를 넘기는 연결 유지
+- 아직 확인하지 못함: 주문 생성, 정정, 취소와 조건 주문, 실시간 체결, 호가, 주문 이벤트 수신, 토큰이 무효가 된 뒤의 재연결, 429 응답 처리
+
+같은 점검을 직접 돌릴 수 있습니다. 허용 IP로 등록한 곳에서 실행하고, 같은 자격 증명을 쓰는 다른 프로세스가 있으면 서로의 토큰을 무효로 만드니 먼저 멈추세요.
+
+```sh
+TOSS_CLIENT_ID=... TOSS_CLIENT_SECRET=... dotnet run --project tools/LiveCheck
+```
+
+`--order <종목> [가격]`을 주지 않으면 조회만 합니다. 이 옵션을 주면 **실제 지정가 매수 주문 1주**를 냈다가 취소하며, 가격을 생략하면 그날의 하한가로 주문합니다.
 
 ## 명세에서 다시 생성하기
 

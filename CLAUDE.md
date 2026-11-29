@@ -8,8 +8,11 @@ An unofficial .NET client for the Toss Securities Open API: REST endpoints and D
 OpenAPI spec, on top of a transport layer (token, pacing, retry, errors) hand-ported from the TypeScript client
 inside the author's private `toss-autotrader` repo, plus a hand-written realtime WebSocket client.
 Status (2026-11-29): everything implemented and tested against fakes (REST, transport, helpers, realtime);
-nothing published and nothing verified against the live API. The GitHub repo is private until the open
-decision below is settled.
+nothing published, the GitHub repo is private.
+Verified against the live API with `tools/LiveCheck` (2026-11-29, a Sunday): token, REST reads, account header,
+closed-order paging, WebSocket handshake, subscription ack and a 200 s keepalive.
+Not yet verified live: order create/modify/cancel, conditional orders, realtime tick and order events,
+reconnect after `auth-revoked`, 429 handling.
 
 ## Decisions (settled 2026-11-29)
 
@@ -35,7 +38,11 @@ decision below is settled.
 
 ## Open decision (ask the user)
 
-- Check the Open API terms on unofficial SDKs before making the repo public or publishing to NuGet.
+- When to make the repo public and publish to NuGet. The terms were read on 2026-11-29 ("오픈 API 서비스 이용 약관",
+  revised 2026-08-12, <https://corp.tossinvest.com/en/terms/v2?id=752>): nothing in them covers client software,
+  redistributing the documents or the trademark. Article 5(2) forbids sharing the keys and article 5(3) forbids
+  redistributing or commercially using market data, which the rules below already respect. Not read: the consent
+  screen in WTS and the general electronic-transactions terms.
 
 ## Sources
 
@@ -64,6 +71,7 @@ WebSocket must share one `TokenManager`.
 | Path | Contents |
 |---|---|
 | `tools/generate.cs` | Generator (file-based app). Reads `spec/openapi.json`, downloading it when missing |
+| `tools/LiveCheck/` | Console check against the live API. Not in the solution or the package; reads only, unless `--order` |
 | `src/TossInvestSharp/Generated/` | Generated code (`*.g.cs`). Never edit by hand: change the generator and regenerate |
 | `src/TossInvestSharp/Internal/` | Hand-ported transport: `TokenManager`, `RequestPacer`, retry, `TossTransport`, JSON converters |
 | `src/TossInvestSharp/Helpers/` | Hand-written partial members next to the generated ones |
@@ -93,6 +101,12 @@ WebSocket must share one `TokenManager`.
   It fails loudly on spec shapes it does not handle; extend it rather than hand-editing `*.g.cs`.
   `ConditionalOrderStatus.Canceled` is hand-written in `Realtime/RealtimeEvents.cs` (realtime-only value); if a
   regenerated `Enums.g.cs` gains `CANCELED` for that struct, delete the hand-written member.
+- The live check must run from an allow-listed IP, which is the author's server, not this machine. Publish it as
+  one file (`dotnet publish tools/LiveCheck -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true`),
+  copy it over, run it with `TOSS_CLIENT_ID`/`TOSS_CLIENT_SECRET` in the environment and delete it afterwards.
+  The trading bot on that server uses the same client id, so the two revoke each other's token. `--order` places a
+  real order: only with the user's explicit go-ahead.
+- CI (`ubuntu-latest`) runs the net8.0 and net10.0 tests on every push to `main`; net48 runs only on Windows.
 - README code samples are not built by the solution. After a public API change, compile them in a scratch console
   project outside the repo that references `src/TossInvestSharp/TossInvestSharp.csproj`.
 
