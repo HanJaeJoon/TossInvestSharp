@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-30
+
 ### Added
 
 - `TossInvestClient` and `TossInvestOptions`: client id and secret, account selection by `AccountNo` or `AccountSeq`
@@ -36,4 +38,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   size, order events never dropped; unknown frames kept as `UnknownEvent`.
 - Public constructors on the event, subscription-result and exception types, so consumers can build them in tests.
 
-[Unreleased]: https://github.com/HanJaeJoon/TossInvestSharp/commits/main
+[Unreleased]: https://github.com/HanJaeJoon/TossInvestSharp/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/HanJaeJoon/TossInvestSharp/releases/tag/v0.1.0
