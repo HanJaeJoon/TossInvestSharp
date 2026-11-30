@@ -7,7 +7,7 @@ Guidance for Claude Code when working in this repository.
 An unofficial .NET client for the Toss Securities Open API: REST endpoints and DTOs generated from the official
 OpenAPI spec, on top of a transport layer (token, pacing, retry, errors) hand-ported from the TypeScript client
 inside the author's private `toss-autotrader` repo, plus a hand-written realtime WebSocket client.
-Status (2026-11-30): version 0.1.0, the GitHub repo is public. Everything is implemented and tested against fakes
+Status (2026-11-30): 0.1.0 is on NuGet, the GitHub repo is public. Everything is implemented and tested against fakes
 (REST, transport, helpers, realtime).
 Verified against the live API with `tools/LiveCheck`:
 - 2026-11-29 (a Sunday, before the dogfooding fixes): token, REST reads, account header, closed-order paging,
@@ -51,7 +51,7 @@ Dogfooding round 1 is done (2026-11-29): findings, fixes and what was left for l
 
 ## Terms of use
 
-- The repo went public and 0.1.0 was tagged on 2026-11-30 (the user's decision). The terms were read on 2026-11-29
+- The repo went public and 0.1.0 was published on 2026-11-30 (the user's decision). The terms were read on 2026-11-29
   ("오픈 API 서비스 이용 약관", revised 2026-08-12, <https://corp.tossinvest.com/en/terms/v2?id=752>): nothing in them
   covers client software, redistributing the documents or the trademark. Article 5(2) forbids sharing the keys and
   article 5(3) forbids redistributing or commercially using market data, which the rules below already respect.
@@ -98,7 +98,8 @@ WebSocket must share one `TokenManager`.
 - Never commit client ids, secrets, account numbers, captured live responses or the official documents.
 - Multi-targeted package: `netstandard2.0;netstandard2.1;net8.0;net10.0`.
   Keep new code compatible with netstandard2.0 (no `Math.Clamp`, `Index`/`Range`, etc.) and keep the public API
-  identical across target frameworks (package validation is on).
+  identical across target frameworks. Package validation compares every build with the published 0.1.0
+  (`PackageValidationBaselineVersion`): a breaking change to the public API fails the build.
 - Runtime dependencies: `System.Text.Json` on the netstandard targets only, nothing on net8.0/net10.0.
   Do not add packages for a few lines of code.
 - NuGet publishing runs only on `v*` tag push and verifies the tag matches `<Version>` in the csproj.
