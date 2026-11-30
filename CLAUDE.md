@@ -7,15 +7,19 @@ Guidance for Claude Code when working in this repository.
 An unofficial .NET client for the Toss Securities Open API: REST endpoints and DTOs generated from the official
 OpenAPI spec, on top of a transport layer (token, pacing, retry, errors) hand-ported from the TypeScript client
 inside the author's private `toss-autotrader` repo, plus a hand-written realtime WebSocket client.
-Status (2026-11-29): everything implemented and tested against fakes (REST, transport, helpers, realtime);
-nothing published, the GitHub repo is private.
-Verified against the live API with `tools/LiveCheck` (2026-11-29, a Sunday): token, REST reads, account header,
-closed-order paging, WebSocket handshake, subscription ack and a 200 s keepalive.
-Not yet verified live: order create/modify/cancel, conditional orders, realtime tick and order events,
-reconnect after `auth-revoked`, 429 handling, whether the server answers `PING` with a pong.
+Status (2026-11-30): version 0.1.0, the GitHub repo is public. Everything is implemented and tested against fakes
+(REST, transport, helpers, realtime).
+Verified against the live API with `tools/LiveCheck`:
+- 2026-11-29 (a Sunday, before the dogfooding fixes): token, REST reads, account header, closed-order paging,
+  WebSocket handshake, subscription ack and a 200 s keepalive.
+- 2026-11-30 (market hours, the released code): a limit order created and canceled, `FindClosedOrderAsync`, realtime
+  trade, orderbook and order events with no unknown frame, and the server answering `PING` with a pong.
+  `GET /api/v1/orders/{orderId}` kept reporting the canceled order as `PENDING` minutes later, while the closed list
+  and the order event said `CANCELED`.
+
+Not yet verified live: order modify, market and amount orders, conditional orders and their events, reconnect after
+`auth-revoked`, 429 handling, a keepalive past 180 s with the half-open check armed.
 Dogfooding round 1 is done (2026-11-29): findings, fixes and what was left for later are in `docs/dogfooding/round1.md`.
-The live check ran before those fixes. Since then the realtime client sends a `PING` right after connecting and declares
-the first subscription set twice; that path has not been run against the live service.
 
 ## Decisions (settled 2026-11-29)
 
@@ -41,17 +45,17 @@ the first subscription set twice; that path has not been run against the live se
   network errors (a lost response comes back as 409 `already-canceled` / `already-modified`); response models keep
   `[JsonRequired]`; no logging hook, no trimming/AOT support, no `<param>` docs or range checks on generated methods.
 - **Realtime**: the last set passed to `SetSubscriptionsAsync` is the desired state, declared on every connection until
-  the server answers it. The half-open check (no frame within `AckTimeout` of a `PING`) arms only after a first `pong`,
-  because the live server's answer to `PING` was never observed.
+  the server answers it. The half-open check (no frame within `AckTimeout` of a `PING`) arms only after a first `pong`:
+  the live server does answer `PING` (seen 2026-11-30), the rule stays as a guard in case that changes.
 - **README is in Korean.** Code, comments, exception messages and commit messages are in English.
 
-## Open decision (ask the user)
+## Terms of use
 
-- When to make the repo public and publish to NuGet. The terms were read on 2026-11-29 ("오픈 API 서비스 이용 약관",
-  revised 2026-08-12, <https://corp.tossinvest.com/en/terms/v2?id=752>): nothing in them covers client software,
-  redistributing the documents or the trademark. Article 5(2) forbids sharing the keys and article 5(3) forbids
-  redistributing or commercially using market data, which the rules below already respect. Not read: the consent
-  screen in WTS and the general electronic-transactions terms.
+- The repo went public and 0.1.0 was tagged on 2026-11-30 (the user's decision). The terms were read on 2026-11-29
+  ("오픈 API 서비스 이용 약관", revised 2026-08-12, <https://corp.tossinvest.com/en/terms/v2?id=752>): nothing in them
+  covers client software, redistributing the documents or the trademark. Article 5(2) forbids sharing the keys and
+  article 5(3) forbids redistributing or commercially using market data, which the rules below already respect.
+  Not read: the consent screen in WTS and the general electronic-transactions terms.
 
 ## Sources
 
