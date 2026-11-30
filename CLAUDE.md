@@ -15,10 +15,15 @@ Verified against the live API with `tools/LiveCheck`:
 - 2026-11-30 (market hours, the released code): a limit order created and canceled, `FindClosedOrderAsync`, realtime
   trade, orderbook and order events with no unknown frame, and the server answering `PING` with a pong.
   `GET /api/v1/orders/{orderId}` kept reporting the canceled order as `PENDING` minutes later, while the closed list
-  and the order event said `CANCELED`.
+  and the order event said `CANCELED`. Later that day: a REST call after the token was revoked (401, token re-issued,
+  retry succeeded) and a real 429 on the `ACCOUNT` group (`Retry-After: 1`, `X-RateLimit-Limit: 1`, retry succeeded).
+  Order modify: it returns a new `orderId` and the original ends `CANCELED` (not `REPLACED`) in the closed list.
+  Conditional order create, get, modify (new id, the old one gets a `MODIFIED` event with status `CANCELED`) and
+  cancel (`CANCELED` event; a single lookup then answers 404 `conditional-order-not-found`), with all their events.
 
-Not yet verified live: order modify, market and amount orders, conditional orders and their events, reconnect after
-`auth-revoked`, 429 handling, a keepalive past 180 s with the half-open check armed.
+Not yet verified live: market and amount orders, a conditional order triggering, a keepalive past
+180 s with the half-open check armed, and the WebSocket reconnect after `auth-revoked`: the server kept the connection
+open and sending for 45 s after another client issued a new token, so its revalidation is not immediate.
 Dogfooding round 1 is done (2026-11-29): findings, fixes and what was left for later are in `docs/dogfooding/round1.md`.
 
 ## Decisions (settled 2026-11-29)
@@ -84,7 +89,7 @@ WebSocket must share one `TokenManager`.
 | Path | Contents |
 |---|---|
 | `tools/generate.cs` | Generator (file-based app). Reads `spec/openapi.json`, downloading it when missing |
-| `tools/LiveCheck/` | Console check against the live API. Not in the solution or the package; reads only, unless `--order` |
+| `tools/LiveCheck/` | Console check against the live API. Not in the solution or the package; reads only, unless `--order` or `--conditional` |
 | `src/TossInvestSharp/Generated/` | Generated code (`*.g.cs`). Never edit by hand: change the generator and regenerate |
 | `src/TossInvestSharp/Internal/` | Hand-ported transport: `TokenManager`, `RequestPacer`, retry, `TossTransport`, JSON converters |
 | `src/TossInvestSharp/Helpers/` | Hand-written partial members next to the generated ones |
@@ -119,8 +124,8 @@ WebSocket must share one `TokenManager`.
 - The live check must run from an allow-listed IP, which is the author's server, not this machine. Publish it as
   one file (`dotnet publish tools/LiveCheck -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true`),
   copy it over, run it with `TOSS_CLIENT_ID`/`TOSS_CLIENT_SECRET` in the environment and delete it afterwards.
-  The trading bot on that server uses the same client id, so the two revoke each other's token. `--order` places a
-  real order: only with the user's explicit go-ahead.
+  The trading bot on that server uses the same client id, so the two revoke each other's token. `--order` and
+  `--conditional` place real orders: prepare the command and let the user start that run themselves.
 - CI (`ubuntu-latest`) runs the net8.0 and net10.0 tests on every push to `main`; net48 runs only on Windows.
 - README code samples are not built by the solution. After a public API change, compile them in a scratch console
   project outside the repo that references `src/TossInvestSharp/TossInvestSharp.csproj`.
