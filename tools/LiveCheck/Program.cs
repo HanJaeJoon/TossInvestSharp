@@ -1,6 +1,7 @@
 // Live check of TossInvestSharp against the real Toss Securities Open API (there is no sandbox).
 // Every call is a read unless --order is given. Run it from an IP on the Open API allow list.
 using System.Diagnostics;
+using System.Reflection;
 using TossInvestSharp;
 using TossInvestSharp.Models;
 using TossInvestSharp.Realtime;
@@ -10,6 +11,7 @@ var clientSecret = Environment.GetEnvironmentVariable("TOSS_CLIENT_SECRET");
 var seconds = 20;
 var realtimeEnabled = true;
 string? orderSymbol = null;
+string? closedSymbol = null;
 decimal orderPrice = 0;
 var usage = string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret);
 for (var i = 0; i < args.Length && !usage; i++)
@@ -24,6 +26,8 @@ for (var i = 0; i < args.Length && !usage; i++)
         if (i + 1 < args.Length && decimal.TryParse(args[i + 1], out orderPrice) && orderPrice > 0)
             i++;
     }
+    else if (args[i] == "--closed" && i + 1 < args.Length)
+        closedSymbol = args[++i];
     else
         usage = true;
 }
@@ -36,6 +40,7 @@ if (usage)
           --order <symbol> [price]  ALSO place a REAL limit buy of 1 share, then cancel it. Without a price it uses
                                     the day's lower limit price, which cannot fill unless the stock is limit-down.
                                     A market without price limits (US) needs an explicit price far below the market.
+          --closed <symbol>         read today's newest closed order of the symbol three ways (closed list, single lookup, FindClosedOrderAsync)
         Without --order nothing is ordered. Account numbers and balances are never printed.
         A process using the same client id elsewhere (a trading daemon) and this check revoke each other's token: stop it first.
         """);
@@ -49,6 +54,7 @@ using var client = new TossInvestClient(new TossInvestOptions
     AccountNo = Environment.GetEnvironmentVariable("TOSS_ACCOUNT_NO"),
 });
 
+var kstToday = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9)).Date;
 var failures = 0;
 async Task Step(string name, Func<Task<string>> run)
 {
@@ -84,8 +90,7 @@ await Step("daily candles", async () =>
 });
 await Step("business day (raw calendar JSON)", async () =>
 {
-    var today = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9)).Date;
-    return $"KR {today:yyyy-MM-dd}: {await client.Market.IsBusinessDayAsync(MarketCountry.Kr, today)}";
+    return $"KR {kstToday:yyyy-MM-dd}: {await client.Market.IsBusinessDayAsync(MarketCountry.Kr, kstToday)}";
 });
 await Step("accounts", async () => $"{(await client.Account.GetAccountsAsync()).Count} account(s)");
 await Step("holdings (account header)", async () => $"{(await client.Account.GetHoldingsAsync()).Items.Count} position(s)");
@@ -106,6 +111,8 @@ await Step("closed orders across pages", async () =>
 TossRealtimeClient? realtime = null;
 Task? reading = null;
 var counts = new SortedDictionary<string, int>();
+var orderEventIds = new List<string>();
+string? placedOrderId = null;
 string? disconnect = null;
 if (realtimeEnabled)
 {
@@ -145,6 +152,7 @@ if (orderSymbol is not null)
             Quantity = 1,
             Price = orderPrice,
         });
+        placedOrderId = created.OrderId;
         try
         {
             await Task.Delay(1000);
@@ -152,9 +160,13 @@ if (orderSymbol is not null)
             await client.Orders.CancelOrderAsync(created.OrderId);
             await Task.Delay(1500);
             var after = await client.Orders.GetOrderAsync(created.OrderId);
-            if (after.Execution.FilledQuantity != 0)
-                throw new InvalidOperationException($"{after.Execution.FilledQuantity} share(s) FILLED");
-            return $"placed as {placed.Status}, after cancel {after.Status}";
+            // The single lookup keeps reporting a finished order as PENDING (seen live 2026-11-30): the closed list decides.
+            var closed = after.Status.IsClosed ? after : await client.Orders.FindClosedOrderAsync(created.OrderId, orderSymbol, kstToday);
+            if ((closed ?? after).Execution.FilledQuantity != 0)
+                throw new InvalidOperationException($"{(closed ?? after).Execution.FilledQuantity} share(s) FILLED");
+            if (closed is null)
+                throw new InvalidOperationException($"the single lookup says {after.Status} and the closed list does not have the order yet");
+            return $"placed as {placed.Status}, after cancel: single lookup {after.Status}, closed list {closed.Status}";
         }
         catch (Exception ex)
         {
@@ -164,14 +176,38 @@ if (orderSymbol is not null)
     });
 }
 
+if (closedSymbol is not null)
+{
+    await Step($"newest closed {closedSymbol} order of today", async () =>
+    {
+        Order? newest = null;
+        await foreach (var order in client.Orders.GetClosedOrdersAsync(closedSymbol, from: kstToday))
+        {
+            if (newest is null || order.OrderedAt > newest.OrderedAt)
+                newest = order;
+        }
+        if (newest is null)
+            return "none";
+        var single = await client.Orders.GetOrderAsync(newest.OrderId);
+        var found = await client.Orders.FindClosedOrderAsync(newest.OrderId, closedSymbol, kstToday);
+        return $"{newest.Side} {newest.OrderType} x{newest.Quantity} at {newest.Price}, ordered {newest.OrderedAt.ToOffset(TimeSpan.FromHours(9)):HH:mm:ss} KST, "
+            + $"filled {newest.Execution.FilledQuantity}: closed list {newest.Status}, single lookup {single.Status}, FindClosedOrderAsync {found?.Status.ToString() ?? "null"}";
+    });
+}
+
 if (reading is not null)
 {
     await Step($"realtime events for {seconds} s", async () =>
     {
         await reading;
         var summary = counts.Count == 0 ? "no events (market closed?)" : string.Join(", ", counts.Select(c => $"{c.Key} x{c.Value}"));
+        // shortcut: reads a private field, because whether the live server answers PING is otherwise invisible; prints "unknown" if the field is renamed.
+        var pong = typeof(TossRealtimeClient).GetField("pongSeen", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(realtime) as bool?;
+        summary += $"; PING answered with a pong: {(pong is null ? "unknown" : pong.Value ? "yes" : "NO")}";
         if (disconnect is not null)
             throw new InvalidOperationException($"the connection dropped ({disconnect}); {summary}");
+        if (placedOrderId is not null && !orderEventIds.Contains(placedOrderId))
+            throw new InvalidOperationException($"no order event arrived for the order that was placed; {summary}");
         return summary;
     });
 }
@@ -194,7 +230,10 @@ async Task ReadEventsAsync(TossRealtimeClient source, TimeSpan window)
             if (e is ConnectionEvent { State: RealtimeConnectionState.Disconnected } dropped)
                 disconnect ??= dropped.Error?.Message ?? "closed by the server";
             if (e is OrderEvent order)
+            {
+                orderEventIds.Add(order.Order.OrderId);
                 Console.WriteLine($"       order event {order.Event} -> status {order.Order.Status}");
+            }
             if (e is UnknownEvent unknown && unknownShown++ < 3)
                 Console.WriteLine($"       unknown frame: {(unknown.Json.Length > 160 ? unknown.Json.Substring(0, 160) + "..." : unknown.Json)}");
         }
