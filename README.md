@@ -260,7 +260,7 @@ catch (TossApiException ex) when ((int)ex.StatusCode == 429)
 
 ## 실시간(WebSocket)
 
-> 실제 서비스에서는 연결, 구독 선언, 180초를 넘기는 연결 유지까지 확인했습니다(2026-11-29). 체결, 호가, 주문 이벤트 수신과 재연결은 아직 가짜 WebSocket 테스트로만 검증했습니다. 전체 범위는 [실제 API로 확인한 범위](#실제-api로-확인한-범위)에 있습니다.
+> 실제 서비스에서는 연결, 구독 선언, 180초를 넘기는 연결 유지(2026-11-29), 장중 체결, 호가, 주문, 조건 주문 이벤트 수신과 `PING`에 대한 `pong` 응답(2026-11-30)까지 확인했습니다. 재연결은 아직 가짜 WebSocket 테스트로만 검증했습니다. 전체 범위는 [실제 API로 확인한 범위](#실제-api로-확인한-범위)에 있습니다.
 
 실시간 체결, 호가와 내 계좌의 주문 이벤트를 WebSocket으로 받습니다. 형식은 `TossInvestSharp.Realtime` 네임스페이스에 있고, 이벤트에 담긴 `Trade`, `OrderbookResponse`, `Order`는 REST와 같은 모델입니다.
 
@@ -337,7 +337,7 @@ await foreach (var e in realtime.ReadAllAsync(stoppingToken))
 - **응답 없는 연결 감지**: 연결 직후와 그 뒤 `PingInterval`(기본 60초)마다 `PING`을 보내고, 그 뒤 `AckTimeout` 안에 서버에서 아무것도 오지 않으면 연결이 죽은 것으로 보고 끊은 뒤 다시 연결합니다. 이 감지는 서버의 `PING` 응답을 한 번이라도 받은 뒤부터 동작합니다.
 - **끊긴 동안의 이벤트는 다시 오지 않습니다.** `Reconnected`를 받으면 REST(`GetOrdersAsync`, `GetConditionalOrdersAsync`의 미체결과 종료 목록)로 주문 상태를 다시 맞추세요. 실시간 주문 이벤트만 믿고 상태를 관리하면 끊긴 사이의 체결을 놓칩니다.
 - **시세는 유실될 수 있습니다.** 읽는 쪽이 느려 쌓인 체결, 호가 이벤트가 `MarketDataBufferSize`(기본 10000)를 넘으면 오래된 것부터 버립니다. 주문, 조건 주문 이벤트는 버리지 않고 계속 쌓입니다.
-- **토큰 갱신 때 한 번 끊깁니다.** 토큰이 새로 발급되거나 만료되면 서버가 그 토큰으로 맺은 연결을 닫고, 클라이언트는 현재 토큰으로 다시 연결합니다. 토큰 만료 즈음에 `Disconnected`, `Reconnected` 한 쌍이 오는 것이 정상입니다.
+- **토큰 갱신 때 한 번 끊깁니다.** 토큰이 새로 발급되거나 만료되면 서버가 그 토큰으로 맺은 연결을 닫고(`auth-revoked`), 클라이언트는 현재 토큰으로 다시 연결합니다. 곧바로 닫지 않을 수 있습니다. 2026-11-30에 다른 곳에서 새 토큰을 발급했을 때 서버는 45초 동안 연결을 유지하며 시세를 계속 보냈습니다. 토큰 만료 즈음에 `Disconnected`, `Reconnected` 한 쌍이 오는 것이 정상입니다.
 - **멈추는 경우**: 연결 시도가 403으로 거절되면 다시 연결하지 않고 멈추며, `ReadAllAsync`가 `TossRealtimeException`(`Code`가 `forbidden`)을 던집니다. 허용 IP 설정을 확인하세요. 토큰을 끝내 발급받을 수 없을 때(`client_id`나 `client_secret`이 틀렸거나 토큰 발급에서 IP가 거부된 경우, 즉 `IsRetryable`이 `false`인 `TossTokenException`)도 재연결을 멈추고, `ReadAllAsync`와 대기 중이거나 이후에 부르는 `SetSubscriptionsAsync`가 `TossRealtimeException`(`Code`가 `token-failed`, `InnerException`에 `TossTokenException`)을 던집니다. `Orders()`나 `ConditionalOrders()`를 구독하는데 계좌를 고를 수 없을 때(계좌가 여러 개인데 `AccountNo`와 `AccountSeq`를 지정하지 않은 경우 등)도 같은 방식으로 멈춥니다(`account-failed`). 응답 없음, 429, 5xx처럼 일시적인 토큰 발급 실패는 재연결 간격에 맞춰 계속 다시 시도합니다. 연결이 안 되는 동안 `SetSubscriptionsAsync`를 부르면 기다리던 연결 시도가 실패할 때 `TossRealtimeException`(`connect-failed`)이 나지만, 클라이언트는 계속 재연결을 시도하고 요청한 구독 목록을 기억했다가 연결되면 선언합니다. 이렇게 나중에 선언된 경우 거절된 대상은 알려 주지 않으므로, 결과가 필요하면 `Connected`를 받은 뒤 `SetSubscriptionsAsync`를 다시 부르세요.
 
 ## 호스트(DI)에서 쓰기
