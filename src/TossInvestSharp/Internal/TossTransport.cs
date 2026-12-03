@@ -62,6 +62,7 @@ namespace TossInvestSharp.Internal
         private readonly long? accountSeq;
         private readonly TimeSpan requestTimeout;
         private readonly int maxRetries;
+        private readonly bool retryRateLimitedOrders;
         private readonly TransportClock clock;
         private readonly CancellationTokenSource disposeSource = new CancellationTokenSource();
         private Task<long>? accountLookup;
@@ -75,6 +76,7 @@ namespace TossInvestSharp.Internal
             accountSeq = options.AccountSeq;
             requestTimeout = options.RequestTimeout;
             maxRetries = options.MaxRetries;
+            retryRateLimitedOrders = options.RetryRateLimitedOrders;
             Tokens = new TokenManager(http, options.BaseAddress, options.ClientId, options.ClientSecret, options.TokenTimeout, options.MaxRetries, clock, disposeSource.Token);
         }
 
@@ -293,7 +295,7 @@ namespace TossInvestSharp.Internal
                             break;
                         case 429:
                             // The limit is per client and group, so every waiter of the group backs off, even when this call
-                            // gives up. Rejected before processing, so retrying is safe for orders too.
+                            // gives up. Rejected before processing, so retrying is safe for orders too; RetryRateLimitedOrders lets the caller own it.
                             var penalty = api.RetryAfter ?? DefaultRateLimitPenalty;
                             if (penalty > MaxRetryAfter)
                             {
@@ -304,7 +306,7 @@ namespace TossInvestSharp.Internal
                             pacer.Penalize(penalty);
                             if (penalty > wait)
                                 wait = penalty;
-                            retryable = true;
+                            retryable = !nonIdempotent || retryRateLimitedOrders;
                             break;
                         default:
                             retryable = (int)api.StatusCode >= 500 && !nonIdempotent;

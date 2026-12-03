@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+### Added
+
+- `TossInvestOptions.RetryRateLimitedOrders` (default `true`, the 0.1.0 behaviour). When `false`, a 429 on order
+  creation (`Orders.CreateOrderAsync`) or conditional-order creation (`ConditionalOrders.CreateConditionalOrderAsync`)
+  throws the `TossApiException` at once, with `RetryAfter` set, instead of waiting and retrying; the rate limit group
+  still backs off for the other callers. Every other call keeps retrying 429.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added
@@ -38,5 +47,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   size, order events never dropped; unknown frames kept as `UnknownEvent`.
 - Public constructors on the event, subscription-result and exception types, so consumers can build them in tests.
 
-[Unreleased]: https://github.com/HanJaeJoon/TossInvestSharp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/HanJaeJoon/TossInvestSharp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/HanJaeJoon/TossInvestSharp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/HanJaeJoon/TossInvestSharp/releases/tag/v0.1.0

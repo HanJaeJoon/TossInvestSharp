@@ -216,7 +216,7 @@ catch (TossInvestException ex)
 
 | 실패 | 재시도 |
 |---|---|
-| 429 | `Retry-After`만큼(없으면 2초 이상) 기다렸다가 다시 보냅니다. 처리 전에 거절된 요청이라 주문도 다시 보냅니다. `Retry-After`가 60초를 넘으면 기다리지 않고 바로 `TossApiException`을 던지고, 같은 그룹의 다른 호출은 60초 동안 보류합니다. |
+| 429 | `Retry-After`만큼(없으면 2초 이상) 기다렸다가 다시 보냅니다. 처리 전에 거절된 요청이라 주문도 다시 보냅니다(`RetryRateLimitedOrders`로 끌 수 있음, 아래 참고). `Retry-After`가 60초를 넘으면 기다리지 않고 바로 `TossApiException`을 던지고, 같은 그룹의 다른 호출은 60초 동안 보류합니다. |
 | 5xx, 네트워크 오류, 시간 초과 | 다시 보내도 안전한 호출만. **주문 생성(`CreateOrderAsync`)과 조건 주문 생성(`CreateConditionalOrderAsync`)은 다시 보내지 않습니다.** 조회와 주문 정정, 취소는 다시 보냅니다. 정정은 가격과 수량을 절댓값으로 지정하므로 반복해도 주문이 늘거나 두 번 바뀌지 않습니다. |
 | 401 | 토큰을 재발급해 한 호출에 한 번만 다시 보냅니다. 오류 코드가 `edge-blocked`, `login-user-not-found`면 다시 보내지 않습니다. |
 | 그 밖의 4xx | 다시 보내지 않습니다. |
@@ -232,6 +232,31 @@ catch (TossInvestException ex)
 기본 설정에서 서버가 응답하지 않으면 한 호출이 80초 넘게 걸릴 수 있습니다(15초씩 5번 시도하고 그 사이 대기). 매매 루프처럼 오래 막히면 안 되는 곳에서는 기한을 둔 `CancellationToken`을 넘기세요.
 
 요청 간격은 API 명세의 Rate Limits Group별로 따로 맞춥니다. 기본 한도는 공식 문서의 표를 따르고, 응답의 `X-RateLimit-Limit` 헤더를 받으면 그 값으로 바꿉니다. 429를 받으면 같은 그룹의 다른 요청도 함께 늦춥니다. 한도는 클라이언트 인스턴스 안에서만 조율하므로, 같은 자격 증명을 여러 프로세스에서 쓰면 한도를 넘을 수 있습니다.
+
+### 주문 생성의 429를 직접 처리하기
+
+`TossInvestOptions.RetryRateLimitedOrders`(기본 `true`)를 `false`로 두면 주문 생성(`CreateOrderAsync`)과 조건 주문 생성(`CreateConditionalOrderAsync`)은 429를 받았을 때 기다리거나 다시 보내지 않고 바로 `TossApiException`을 던집니다. 서버가 알려 준 대기 시간은 `RetryAfter`에 있습니다. 같은 Rate Limits Group의 다른 호출은 이때도 그만큼 늦춥니다. 조회, 정정, 취소 등 나머지 호출은 이 설정과 관계없이 429를 다시 보냅니다.
+
+기본 설정에서는 429가 이어지면 주문 한 건이 `Retry-After`를 기다리며 몇 분까지 걸릴 수 있습니다. 주문을 다시 낼지와 언제 낼지를 호출하는 쪽(자체 주문 관리 계층 등)이 정해야 하거나, 시세가 움직인 뒤에 늦게 들어가는 주문을 피하려면 `false`로 두세요.
+
+```csharp
+using var client = new TossInvestClient(new TossInvestOptions
+{
+    ClientId = clientId,
+    ClientSecret = clientSecret,
+    RetryRateLimitedOrders = false,
+});
+
+try
+{
+    await client.Orders.CreateOrderAsync(request);
+}
+catch (TossApiException ex) when ((int)ex.StatusCode == 429)
+{
+    // 처리 전에 거절됐으므로 주문은 들어가지 않았다. ex.RetryAfter를 보고 다시 낼지 직접 정한다.
+    Console.WriteLine($"한도 초과, {ex.RetryAfter?.TotalSeconds ?? 0}초 뒤 재시도 가능");
+}
+```
 
 ## 실시간(WebSocket)
 
